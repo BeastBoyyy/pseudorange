@@ -137,3 +137,9 @@ For the browser tests, install the test runner into the ignored build tree with 
 ## Release state
 
 Local implementation and evaluation are verified. Fresh-clone verification, first hosted CI run, and publication remain to be confirmed. The signed-in GitHub account can publish to its private repository via `./publish.ps1`.
+
+### Fresh clone and hosted build
+
+- Cloned the committed project into `target/quickstart-932a906f` without reusing a build directory. `cargo test --locked --workspace`, `./bench/real-fix.ps1`, `./build-web.ps1`, the two JavaScript WASM tests and the one-core tracking benchmark passed. `npm run preview` served the rebuilt dashboard on port 4173.
+- The separate pinned-core measurement from the clean build is in `bench/results/tracking-speed-clean-build.csv`. Its 4 Msps eight-channel median was 1.721× real time.
+- The private GitHub CI run [50883889216](https://github.com/BeastBoyyy/pseudorange/actions/runs/50883889216) passed Rust tests, WASM build and smoke test, and the browser build.

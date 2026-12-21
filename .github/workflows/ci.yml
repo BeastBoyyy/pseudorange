@@ -18,7 +18,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo test --workspace --locked
       - run: cargo build -p pseudorange-wasm --target wasm32-unknown-unknown --release --locked
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Install pinned wasm-bindgen release
+        run: |
+          asset=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          digest=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+          curl --fail --silent --show-error --location --retry 2 --output "$RUNNER_TEMP/$asset" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$asset"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$asset" | sha256sum --check --status
+          tar -xf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/${asset%.tar.gz}" >> "$GITHUB_PATH"
       - run: wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/pseudorange_wasm.wasm
       - run: mkdir -p target/wasm-web && cp web/pkg/* target/wasm-web/ && node tests/wasm-smoke.mjs
       - run: npm ci && npm run build

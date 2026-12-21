@@ -7,7 +7,8 @@
 | M0 Workspace and sample reader | Locally verified. Hosted CI pending. |
 | M1 GPS L1 C/A codes | Verified locally |
 | M2 Synthetic files | Fixed-channel raw capture and direct correlator verified. RINEX simulation pending. |
-| M3–M11 | Pending |
+| M3 Acquisition | CPU FFT verified on in-house fixture and real IQ. Independent simulator and broader sweeps pending. |
+| M4–M11 | Pending |
 | M12 Live capture | Deferred per brief |
 | M13 Showcase and publishing | Pending |
 
@@ -58,6 +59,15 @@ The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE f
 - `cargo run --locked -p pseudorange -- inspect target/fixtures/m2-demo.iq --format iq-f32 --sample-rate 4000000` verified 40,000 samples, 0.010000000 s and mean power 1.011574891.
 - The current fixtures model Gaussian noise and fixed code delay, Doppler and signal power. RINEX geometry, navigation bits and receiver trajectory remain pending.
 
+## M3 CPU acquisition evidence
+
+- `cargo test --locked -p pseudorange-sim --test acquisition -- --nocapture` passed. At 4,001,201 samples/s, the recovered delay errors were +0.016 and −0.048 chips and Doppler errors were +90 and +160 Hz on a 500 Hz search grid.
+- `cargo run --locked --release -p pseudorange -- acquire target/fixtures/m2-demo.iq --format iq-f32 --sample-rate 4000000` found PRNs 4 and 22 at 70.962 and 990.983 chips, and +1,000 and −2,000 Hz.
+- `cargo run --release --locked -p pseudorange-sim --example noise_acquisition -- 32` reported 0/32 noise files with any positive detection at the default search threshold. See `bench/results/acquisition-noise.csv`. The observed rate in this experiment is 0% with a one-sided 95% binomial upper bound of approximately 8.94%.
+- `bench/fetch-recording.ps1` verified the upstream download checksums on the Daniel Estévez CC BY 4.0 GPS capture. `cargo run --locked --release -p pseudorange -- acquire target/datasets/gps-l1-2022-03-27/GPS-L1-2022-03-27.sigmf-data --format iq-i16 --sample-rate 4000000` reported PRNs 12, 32, 25, 31, 11, 22 and 2. This short crop establishes acquisition on recorded RF. It does not independently establish the receiver position or the ground-truth PRN set.
+- The CPU implementation uses one radix-2 FFT over the 4,096-bin code grid per input period and Doppler row, then a carrier-wiped circular correlation for each PRN. It sums 1 ms powers to tolerate data transitions. The grid uses linear interpolation. Band-limited downsampling remains pending for high input rates.
+- Independent gps-sdr-sim comparison is still pending.
+
 ## Next milestone
 
-Implement CPU acquisition and compare its output against the direct reference and noise-only fixtures.
+Verify tracking acquisition and lock stability, then decode LNAV words and time.

@@ -16,7 +16,8 @@ pub enum SampleFormat {
 }
 
 impl SampleFormat {
-    fn frame_bytes(self) -> usize {
+    /// Number of bytes in one complete input frame.
+    pub fn frame_bytes(self) -> usize {
         match self {
             Self::RealI8 => 1,
             Self::IqI8 | Self::RealI16 => 2,

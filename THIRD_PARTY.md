@@ -29,3 +29,7 @@ There are no external capture datasets in the repository.
 the first-ten-chip reference values for PRNs 1–32. The specification is
 approved for public release with unlimited distribution. The implementation
 is original and the specification PDF is fetched anonymously as a reference.
+
+## Capture datasets
+
+- Daniel Estévez, [Recording of GPS L1 signals](https://doi.org/10.5281/zenodo.6394603), 2022. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `bench/fetch-recording.ps1` downloads the original anonymous Zenodo objects and verifies their published file checksums. The data is kept outside Git.

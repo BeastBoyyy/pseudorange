@@ -1,0 +1,2 @@
+sample_rate_hz,periods,doppler_max_hz,doppler_step_hz,prns,threshold,trials,files_with_false_alarm,total_detections,observed_file_false_alarm_rate
+4000000,10,10000,500,32,4.095204,32,0,0,0.000000

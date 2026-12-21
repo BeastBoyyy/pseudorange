@@ -8,7 +8,8 @@
 | M1 GPS L1 C/A codes | Verified locally |
 | M2 Synthetic files | Fixed-channel raw capture and direct correlator verified. RINEX simulation pending. |
 | M3 Acquisition | CPU FFT verified on in-house fixture and real IQ. Independent simulator and broader sweeps pending. |
-| M4–M11 | Pending |
+| M4 Tracking | Fixed-channel 35 and 45 dB-Hz fixtures and real capture verified. |
+| M5–M11 | Pending |
 | M12 Live capture | Deferred per brief |
 | M13 Showcase and publishing | Pending |
 
@@ -68,6 +69,13 @@ The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE f
 - The CPU implementation uses one radix-2 FFT over the 4,096-bin code grid per input period and Doppler row, then a carrier-wiped circular correlation for each PRN. It sums 1 ms powers to tolerate data transitions. The grid uses linear interpolation. Band-limited downsampling remains pending for high input rates.
 - Independent gps-sdr-sim comparison is still pending.
 
+## M4 streaming tracking evidence
+
+- `cargo test --release --locked -p pseudorange-sim --test tracking -- --nocapture` verified no unlocked epochs after the first 500 ms on 2-second seeded fixtures at 35 and 45 dB-Hz. Mean C/N0 errors were −0.26 and +0.06 dB. Mean Doppler was 1,380.00 Hz for the 1,380 Hz fixture. At 45 dB-Hz, all 69 complete checked symbols agreed with truth up to the Costas loop's constant polarity.
+- `cargo run --locked --release -p pseudorange -- track target/datasets/gps-l1-2022-03-27/GPS-L1-2022-03-27.sigmf-data --format iq-i16 --sample-rate 4000000 --doppler-step 250` acquired and tracked seven channels. Each produced 14,999 epochs. Lock counts ranged from 14,838 to 14,900 and include pull-in.
+- `cargo test --workspace --locked`, `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, and the WASM release build passed.
+- `Receiver` buffers once for acquisition, then advances all DLL and FLL-assisted Costas PLL channels across subsequent chunks. Each epoch exposes early, prompt, and late IQ, fractional code boundary, Doppler, carrier phase, and lock and C/N0 estimates.
+
 ## Next milestone
 
-Verify tracking acquisition and lock stability, then decode LNAV words and time.
+Validate LNAV bit and frame synchronization, then extract ephemerides for PVT.

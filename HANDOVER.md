@@ -5,7 +5,7 @@
 | Milestone | Status |
 | --- | --- |
 | M0 Workspace and sample reader | Locally verified. Hosted CI pending. |
-| M1 GPS L1 C/A codes | Pending |
+| M1 GPS L1 C/A codes | Verified locally |
 | M2–M11 | Pending |
 | M12 Live capture | Deferred per brief |
 | M13 Showcase and publishing | Pending |
@@ -43,3 +43,13 @@ cargo run --locked -p pseudorange -- inspect 'target/fixtures/truncated.bin' --f
 ```
 
 The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE float32. It preserves partial frames and the mixer phase between chunks. For real IF, it mixes a zero-extended real stream, so a later channel filter must remove the image. Filtering and resampling are pending. GitHub Actions is configured and has yet to run because the repository is local.
+
+## M1 evidence
+
+- `cargo test -p pseudorange-core --test ca_code --locked` first failed on unresolved imports, then passed all 3 tests once the generator was added.
+- The first 10 chips match IS-GPS-200N Table 3-Ia for each PRN from 1 through 32. The generator returns bipolar chips (0 maps to +1, 1 maps to −1). The test checks unit chips, zero-lag autocorrelation, every other periodic autocorrelation lag, and every periodic cross-correlation lag for each distinct pair.
+- Final checks passed with `cargo test --workspace --locked` (7 tests), `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and the release WASM build and JavaScript smoke test above.
+
+## Next milestone
+
+M2 starts with a deterministic file fixture and a direct correlator as the independent acquisition check. Verify known code phase and Doppler through the shared raw decoder before adding RINEX-driven signal parameters.

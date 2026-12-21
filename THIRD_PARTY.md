@@ -23,3 +23,9 @@ The CI workflow references [actions/checkout](https://github.com/actions/checkou
 at v6 under the MIT license.
 
 There are no external capture datasets in the repository.
+
+[IS-GPS-200N](https://www.gps.gov/sites/default/files/2025-07/IS-GPS-200N.pdf),
+§3.2.1.3 and Table 3-Ia supply the GPS L1 C/A register phase selections and
+the first-ten-chip reference values for PRNs 1–32. The specification is
+approved for public release with unlimited distribution. The implementation
+is original and the specification PDF is fetched anonymously as a reference.

@@ -5,13 +5,14 @@ use std::f64::consts::TAU;
 use std::fmt;
 
 const CHIP_RATE: f64 = 1_023_000.0;
-const L1_HZ: f64 = 1_575_420_000.0;
+
 const PERIOD_S: f64 = 0.001;
 const HALF_CHIP: f64 = 0.5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TrackingEpoch {
     pub prn: u8,
+    pub sequence: u64,
     /// Fractional capture sample at the end of this complete code period.
     pub end_sample: f64,
     pub early: Sample,
@@ -187,6 +188,7 @@ impl TrackingChannel {
 
         TrackingEpoch {
             prn: self.prn,
+            sequence: self.epochs,
             end_sample,
             early: early.map(|axis| axis as f32),
             prompt: prompt.map(|axis| axis as f32),
@@ -211,5 +213,5 @@ fn complex_product([ar, ai]: [f64; 2], [br, bi]: [f64; 2]) -> [f64; 2] {
 }
 
 fn aiding_rate(doppler_hz: f64) -> f64 {
-    CHIP_RATE * (1.0 + doppler_hz / L1_HZ)
+    CHIP_RATE * (1.0 + doppler_hz / crate::GPS_L1_HZ)
 }

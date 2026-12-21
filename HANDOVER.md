@@ -9,7 +9,10 @@
 | M2 Synthetic files | Fixed-channel raw capture and direct correlator verified. RINEX simulation pending. |
 | M3 Acquisition | CPU FFT verified on in-house fixture and real IQ. Independent simulator and broader sweeps pending. |
 | M4 Tracking | Fixed-channel 35 and 45 dB-Hz fixtures and real capture verified. |
-| M5–M11 | Pending |
+| M5 Navigation data | LNAV decoding on RF and quantized ephemeris tests verified. Full simulator comparison pending. |
+| M6 Position and velocity | Solver and RINEX-assisted fix verified. Independent simulator accuracy and motion benchmarks pending. |
+| M7 Real data | Verified against published antenna ECEF position. |
+| M8–M11 | Pending |
 | M12 Live capture | Deferred per brief |
 | M13 Showcase and publishing | Pending |
 
@@ -76,6 +79,24 @@ The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE f
 - `cargo test --workspace --locked`, `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, and the WASM release build passed.
 - `Receiver` buffers once for acquisition, then advances all DLL and FLL-assisted Costas PLL channels across subsequent chunks. Each epoch exposes early, prompt, and late IQ, fractional code boundary, Doppler, carrier phase, and lock and C/N0 estimates.
 
+## M5 navigation data evidence
+
+- `cargo test --locked -p pseudorange-core --test lnav` passed four tests for bit synchronization, all single-bit flips in the word fixtures, both Costas polarities, TOW, and week rollover.
+- `cargo test --locked -p pseudorange-core --test navigation_parameters` passed two tests for common LNAV and RINEX ephemeris propagation, issue consistency, ionosphere, and almanac fields.
+- `cargo run --locked --release -p pseudorange -- decode target/datasets/gps-l1-2022-03-27/GPS-L1-2022-03-27.sigmf-data --format iq-i16 --sample-rate 4000000 --doppler-step 250` decoded 14 parity-verified subframes from seven tracked PRNs. Each yielded subframes 5 and 1 with next-subframe time of week 41,550 and 41,556 s.
+- A longer simulated capture is still needed for the full over-IQ comparison of LNAV subframes 1–3 against the input RINEX.
+
+## M6 position and velocity evidence
+
+- `cargo test --locked -p pseudorange-core --test position -- --nocapture` verified the baseline weighted least squares position and Doppler velocity. The ideal-range test reported 0.002335 m position error and 0.000640 m/s velocity error. This test synthesizes observations directly and exercises the position solver independently of sample processing.
+- The solver models broadcast satellite state and clock, relativistic and group delay, Earth rotation, Klobuchar ionosphere, and an approximate troposphere. The CLI accepts optional RINEX for short captures and computes a shared receive epoch from tracked C/A boundaries and LNAV time anchors.
+- Independent static and moving simulator captures and their error statistics remain pending.
+
+## M7 real-recording evidence
+
+- `./bench/real-fix.ps1` downloaded or verified both inputs, ran the CLI and generated `bench/results/real-fix.csv`. The single final fix used six healthy PRNs and was 5.756 m in 3D from Daniel Estévez's integer-metre reference ECEF antenna coordinates. The reference method is Euclidean distance in ECEF. Tests ran on the Windows machine inventoried above.
+- Estimated ECEF (m) was (4840401.292, −312930.763, 4128943.423). The reference is (4840402, −312932, 4128949). The 15-second capture provided code timing from LNAV. RINEX supplied the satellite ephemerides.
+
 ## Next milestone
 
-Validate LNAV bit and frame synchronization, then extract ephemerides for PVT.
+Benchmark tracking throughput and get the WASM receiver to the same real-data fix as the CLI. Complete the independent generator comparison and full RINEX-driven simulation.

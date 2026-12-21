@@ -1,4 +1,6 @@
-use pseudorange_core::{AcquisitionConfig, RawDecoder, Receiver, Sample, SampleFormat, acquire};
+use pseudorange_core::{
+    AcquisitionConfig, Navigator, RawDecoder, Receiver, RinexNav, Sample, SampleFormat, acquire,
+};
 use std::collections::HashSet;
 use std::error::Error;
 use std::fs::File;
@@ -6,7 +8,8 @@ use std::io::{Error as IoError, ErrorKind, Read};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: pseudorange <inspect|acquire|track> <capture> --format <format> --sample-rate <Hz> [--if-hz <Hz>]
+Usage: pseudorange <inspect|acquire|track|decode|solve> <capture> --format <format> --sample-rate <Hz> [--if-hz <Hz>]
+Solve options: --nav <RINEX> --gps-week <week>
 Acquisition options: --periods <ms> --max-doppler <Hz> --doppler-step <Hz>
 Formats: iq-i8, iq-i16, iq-f32, real-i8, real-i16, real-f32
 Captures are headerless and little-endian. IQ values are interleaved I, Q.";
@@ -19,10 +22,13 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Command {
     Inspect,
     Acquire,
     Track,
+    Decode,
+    Solve,
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
@@ -35,7 +41,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("inspect") => Command::Inspect,
         Some("acquire") => Command::Acquire,
         Some("track") => Command::Track,
-        _ => return Err(invalid("expected inspect, acquire or track").into()),
+        Some("decode") => Command::Decode,
+        Some("solve") => Command::Solve,
+        _ => return Err(invalid("expected inspect, acquire, track, decode or solve").into()),
     };
 
     let path = args.next().ok_or_else(|| invalid("missing capture path"))?;
@@ -48,6 +56,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut if_hz = 0.0;
     let mut search = AcquisitionConfig::default();
     let mut seen = HashSet::new();
+    let mut nav = None;
+    let mut gps_week = None;
     while let Some(flag) = args.next() {
         let name = flag
             .into_string()
@@ -78,6 +88,10 @@ fn run() -> Result<(), Box<dyn Error>> {
             "--doppler-step" if !matches!(command, Command::Inspect) => {
                 search.doppler_step_hz = value.parse()?
             }
+            "--nav" if command == Command::Solve => {
+                nav = Some(RinexNav::parse(&std::fs::read_to_string(value)?)?)
+            }
+            "--gps-week" if command == Command::Solve => gps_week = Some(value.parse::<i32>()?),
             _ => return Err(invalid(format!("unknown option {name}")).into()),
         }
     }
@@ -94,7 +108,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             search_capture(&bytes, decoder, rate, search)
         }
         Command::Inspect => inspect(file, decoder, rate),
-        Command::Track => track_capture(file, decoder, rate, search),
+        Command::Track | Command::Decode | Command::Solve => {
+            let reference_week = gps_week
+                .or_else(|| nav.as_ref()?.records.first().map(|record| record.week))
+                .unwrap_or_else(current_gps_week);
+            if reference_week < 0 {
+                return Err(invalid("GPS week must be nonnegative").into());
+            }
+            let navigator = Navigator::new(rate, reference_week, nav);
+            track_capture(file, decoder, rate, search, command, navigator)
+        }
     }
 }
 
@@ -148,10 +171,13 @@ fn track_capture(
     decoder: RawDecoder,
     rate: f64,
     settings: AcquisitionConfig,
+    command: Command,
+    mut navigator: Navigator,
 ) -> Result<(), Box<dyn Error>> {
     let mut receiver = Receiver::new(rate, settings, (1..=32).collect(), None)?;
     let mut epochs = Vec::new();
     let mut summaries = [None; 33];
+    let mut frames = 0;
     read_samples(file, decoder, |samples| {
         epochs.clear();
         receiver.push(samples, &mut epochs)?;
@@ -160,6 +186,15 @@ fn track_capture(
             summary.0 += 1;
             summary.1 += usize::from(epoch.locked);
             summary.2 = epoch;
+            if command != Command::Track
+                && let Some(frame) = navigator.push(epoch)
+            {
+                frames += 1;
+                println!(
+                    "PRN {:02} subframe {} TOW {} s (next), end sample {:.3}",
+                    epoch.prn, frame.id, frame.next_tow_seconds, frame.end_sample
+                );
+            }
         }
         Ok(())
     })?;
@@ -167,12 +202,36 @@ fn track_capture(
         .acquisition()
         .ok_or_else(|| invalid("capture ends before the acquisition window"))?;
     println!("Acquired {} channels.", acquisition.detections.len());
+    if command != Command::Track {
+        println!("Decoded {frames} parity-verified subframes.");
+    }
     println!("PRN    tracked ms    locked ms    C/N0 (dB-Hz)    Doppler (Hz)");
     for (count, locked, epoch) in summaries.into_iter().flatten() {
         println!(
             "{:3}    {count:10}    {locked:9}    {:12.2}    {:12.2}",
             epoch.prn, epoch.cn0_db_hz, epoch.doppler_hz
         );
+    }
+    if command == Command::Solve {
+        let (week, fix) = navigator.fix()?;
+        println!("GPS week {week}, TOW {:.9} s", fix.gps_tow_seconds);
+        println!(
+            "ECEF (m): {:.3}, {:.3}, {:.3}",
+            fix.ecef_m[0], fix.ecef_m[1], fix.ecef_m[2]
+        );
+        println!(
+            "WGS84: {:.9}, {:.9}, height {:.3} m",
+            fix.geodetic.latitude_deg, fix.geodetic.longitude_deg, fix.geodetic.height_m
+        );
+        if let Some(velocity) = fix.velocity_mps {
+            println!(
+                "ECEF velocity (m/s): {:.4}, {:.4}, {:.4}",
+                velocity[0], velocity[1], velocity[2]
+            );
+        }
+        for (prn, residual) in fix.residuals_m {
+            println!("PRN {prn:02} residual {residual:+.3} m");
+        }
     }
     Ok(())
 }
@@ -201,4 +260,11 @@ fn read_samples(
 
 fn invalid(message: impl Into<String>) -> IoError {
     IoError::new(ErrorKind::InvalidInput, message.into())
+}
+
+fn current_gps_week() -> i32 {
+    let unix_seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    (unix_seconds.saturating_sub(315_964_800) / 604_800) as i32
 }

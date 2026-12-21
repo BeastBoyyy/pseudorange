@@ -33,3 +33,10 @@ is original and the specification PDF is fetched anonymously as a reference.
 ## Capture datasets
 
 - Daniel Estévez, [Recording of GPS L1 signals](https://doi.org/10.5281/zenodo.6394603), 2022. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `bench/fetch-recording.ps1` downloads the original anonymous Zenodo objects and verifies their published file checksums. The data is kept outside Git.
+
+- IGS daily merged broadcast ephemeris for 2022-03-27, [BKG archive download](https://igs.bkg.bund.de/root_ftp/IGS/BRDC/2022/086/BRDC00IGS_R_20220860000_01D_MN.rnx.gz).
+  The [IGS open data policy](https://www.igs.org/why-join-the-igs/) permits unrestricted use.
+  `bench/fetch-ephemeris.ps1` fetches it anonymously, verifies the tested archive checksum, and extracts it outside Git.
+- The reference antenna ECEF position is published in Daniel Estévez's
+  [Timing SDR recordings with GPS](https://destevez.net/2022/03/timing-sdr-recordings-with-gps/).
+- [RINEX 3.05](https://files.igs.org/pub/data/format/rinex305.pdf) is the navigation record reference for the RINEX reader.

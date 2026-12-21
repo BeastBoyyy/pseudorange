@@ -1,0 +1,12 @@
+[package]
+name = "pseudorange-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pseudorange-core = { path = "../core" }
+wasm-bindgen = "0.2"

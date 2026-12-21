@@ -1,0 +1,8 @@
+[package]
+name = "pseudorange"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pseudorange-core = { path = "../core" }

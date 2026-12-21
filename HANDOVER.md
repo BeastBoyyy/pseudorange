@@ -4,7 +4,7 @@
 
 | Milestone | Status |
 | --- | --- |
-| M0 Workspace and sample reader | Local builds and tests verified. Hosted CI pending. |
+| M0 Workspace and sample reader | Verified locally and in hosted CI. |
 | M1 GPS L1 C/A codes | Verified locally |
 | M2 Synthetic files | Deterministic fixtures and RINEX-driven streamed capture verified. |
 | M3 Acquisition | Verified on known fixtures, independent simulator and recorded IQ. |
@@ -17,7 +17,7 @@
 | M10 Snapshots | Verified over 2–20 ms on synthetic IQ and 4–20 ms on recorded IQ. |
 | M11 Integrity | Feature-level ROC and delay benchmark and raw TEXBAT slice evidence. |
 | M12 Live capture | Deferred per brief |
-| M13 Showcase and publishing | Documentation and assets built. Private release pending. |
+| M13 Showcase and publishing | Verified documentation, recorded media and private release. |
 
 ## Machine inventory
 
@@ -32,7 +32,7 @@
 
 ## Waiting on the owner
 
-None for the current milestone.
+The private repository is ready for owner review. The owner can choose whether to make it public.
 
 ## M0 evidence
 
@@ -51,7 +51,7 @@ cargo run --locked -p pseudorange -- inspect 'target/fixtures/smoke iq.bin' --fo
 cargo run --locked -p pseudorange -- inspect 'target/fixtures/truncated.bin' --format iq-i8 --sample-rate 4000000
 ```
 
-The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE float32. It preserves partial frames and the mixer phase between chunks. For real IF, it mixes a zero-extended real stream, so a later channel filter must remove the image. Filtering and resampling are pending. GitHub Actions is configured and has yet to run because the repository is local.
+The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE float32. It preserves partial frames and the mixer phase between chunks. For real IF, it mixes a zero-extended real stream, so a later channel filter must remove the image. Filtering and resampling are pending. Hosted Actions results are recorded in the release evidence below.
 
 ## M1 evidence
 
@@ -64,7 +64,7 @@ The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE f
 - `cargo test -p pseudorange-sim --test capture --locked -- --nocapture` passed. The test wrote a raw IQ file, fed it to the shared decoder in split frames, and recovered PRN 4 at 71 chips and +1,000 Hz and PRN 22 at 991 chips and −2,000 Hz using direct correlation. The second test covered reproducible noise and invalid inputs.
 - `cargo run --locked -p pseudorange-sim -- target/fixtures/m2-demo.iq` wrote 40,000 complex float32 frames at 4 Msps. Create the parent directory first and use a fresh output path.
 - `cargo run --locked -p pseudorange -- inspect target/fixtures/m2-demo.iq --format iq-f32 --sample-rate 4000000` verified 40,000 samples, 0.010000000 s and mean power 1.011574891.
-- The current fixtures model Gaussian noise and fixed code delay, Doppler and signal power. RINEX geometry, navigation bits and receiver trajectory remain pending.
+- The current fixtures model Gaussian noise and fixed code delay, Doppler and signal power. The later RINEX-driven capture adds geometry, navigation bits and receiver motion.
 
 ## M3 CPU acquisition evidence
 
@@ -73,7 +73,7 @@ The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE f
 - `cargo run --release --locked -p pseudorange-sim --example noise_acquisition -- 32` reported 0/32 noise files with any positive detection at the default search threshold. See `bench/results/acquisition-noise.csv`. The observed rate in this experiment is 0% with a one-sided 95% binomial upper bound of approximately 8.94%.
 - `bench/fetch-recording.ps1` verified the upstream download checksums on the Daniel Estévez CC BY 4.0 GPS capture. `cargo run --locked --release -p pseudorange -- acquire target/datasets/gps-l1-2022-03-27/GPS-L1-2022-03-27.sigmf-data --format iq-i16 --sample-rate 4000000` reported PRNs 12, 32, 25, 31, 11, 22 and 2. This short crop establishes acquisition on recorded RF. It does not independently establish the receiver position or the ground-truth PRN set.
 - The CPU implementation uses one radix-2 FFT over the 4,096-bin code grid per input period and Doppler row, then a carrier-wiped circular correlation for each PRN. It sums 1 ms powers to tolerate data transitions. The grid uses linear interpolation. Band-limited downsampling remains pending for high input rates.
-- Independent gps-sdr-sim comparison is still pending.
+- Independent GPS-SDR-SIM comparison is recorded below.
 
 ## M4 streaming tracking evidence
 
@@ -87,18 +87,18 @@ The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE f
 - `cargo test --locked -p pseudorange-core --test lnav` passed four tests for bit synchronization, all single-bit flips in the word fixtures, both Costas polarities, TOW, and week rollover.
 - `cargo test --locked -p pseudorange-core --test navigation_parameters` passed two tests for common LNAV and RINEX ephemeris propagation, issue consistency, ionosphere, and almanac fields.
 - `cargo run --locked --release -p pseudorange -- decode target/datasets/gps-l1-2022-03-27/GPS-L1-2022-03-27.sigmf-data --format iq-i16 --sample-rate 4000000 --doppler-step 250` decoded 14 parity-verified subframes from seven tracked PRNs. Each yielded subframes 5 and 1 with next-subframe time of week 41,550 and 41,556 s.
-- A longer simulated capture is still needed for the full over-IQ comparison of LNAV subframes 1–3 against the input RINEX.
+- The full over-IQ comparison uses the later moving fixture benchmark.
 
 ## M6 position and velocity evidence
 
 - `cargo test --locked -p pseudorange-core --test position -- --nocapture` verified the baseline weighted least squares position and Doppler velocity. The ideal-range test reported 0.002335 m position error and 0.000640 m/s velocity error. This test synthesizes observations directly and exercises the position solver independently of sample processing.
 - The solver models broadcast satellite state and clock, relativistic and group delay, Earth rotation, Klobuchar ionosphere, and an approximate troposphere. The CLI accepts optional RINEX for short captures and computes a shared receive epoch from tracked C/A boundaries and LNAV time anchors.
-- Independent static and moving simulator captures and their error statistics remain pending.
+- The independent static and moving simulator statistics are recorded below.
 
 ## M7 real-recording evidence
 
-- `./bench/real-fix.ps1` downloaded or verified both inputs, ran the CLI and generated `bench/results/real-fix.csv`. The single final fix used six healthy PRNs and was 5.756 m in 3D from Daniel Estévez's integer-metre reference ECEF antenna coordinates. The reference method is Euclidean distance in ECEF. Tests ran on the Windows machine inventoried above.
-- Estimated ECEF (m) was (4840401.292, −312930.763, 4128943.423). The reference is (4840402, −312932, 4128949). The 15-second capture provided code timing from LNAV. RINEX supplied the satellite ephemerides.
+- `./bench/real-fix.ps1` downloaded or verified both inputs, ran the CLI and generated `bench/results/real-fix.csv`. The first benchmark fix used six healthy PRNs and was 5.756 m in 3D from Daniel Estévez's integer-metre reference ECEF antenna coordinates. The reference method is Euclidean distance in ECEF. Tests ran on the Windows machine inventoried above.
+- The original estimated ECEF (m) was (4840401.292, −312930.763, 4128943.423). The reference is (4840402, −312932, 4128949). The 15-second capture provided code timing from LNAV. RINEX supplied the satellite ephemerides.
 
 
 ## Completion evidence by milestone
@@ -134,12 +134,23 @@ node tests/wasm-real-fix.mjs
 
 For the browser tests, install the test runner into the ignored build tree with `npm install --prefix target/browser-test playwright-core`. Set `PLAYWRIGHT_BROWSERS_PATH` to this checkout's `target/browser-cache` and run `node target/browser-test/node_modules/playwright-core/cli.js install chromium`. Serve the built app with `npm run preview -- --port 4173` from `web`. Then run the browser tests and capture script from the project root. `./bench/encode-showcase.ps1` produces the GIFs and release MP4 from the recorded run.
 
-## Release state
-
-Local implementation and evaluation are verified. Fresh-clone verification, first hosted CI run, and publication remain to be confirmed. The signed-in GitHub account can publish to its private repository via `./publish.ps1`.
-
 ### Fresh clone and hosted build
 
 - Cloned the committed project into `target/quickstart-932a906f` without reusing a build directory. `cargo test --locked --workspace`, `./bench/real-fix.ps1`, `./build-web.ps1`, the two JavaScript WASM tests and the one-core tracking benchmark passed. `npm run preview` served the rebuilt dashboard on port 4173.
 - The separate pinned-core measurement from the clean build is in `bench/results/tracking-speed-clean-build.csv`. Its 4 Msps eight-channel median was 1.721× real time.
 - The private GitHub CI run [50883889216](https://github.com/BeastBoyyy/pseudorange/actions/runs/50883889216) passed Rust tests, WASM build and smoke test, and the browser build.
+
+## Done
+
+The [private v0.1.0 release](https://github.com/BeastBoyyy/pseudorange/releases/tag/v0.1.0) contains the Windows x64 executables, web build, CC BY 4.0 sample with IGS navigation data, demo MP4, and SHA-256 manifest. The GitHub release API confirmed that all five asset sizes and digests match the prepared files. The repository visibility was verified as PRIVATE.
+
+| Exit evidence | Where to reproduce |
+| --- | --- |
+| Rust tests, native build, WASM build and browser smoke test | [Hosted CI](https://github.com/BeastBoyyy/pseudorange/actions/runs/50884759632) and the build commands above |
+| Independent static fix below 10 m and moving velocity below 0.1 m/s at p95 | `./bench/simulation-validation.ps1` |
+| Published-antenna real-data fix and identical CPU/WebGPU browser fix | `./bench/real-fix.ps1` and `node tests/web-real-fix.mjs` |
+| Benchmarks and clean clone replication | `bench/results/` and the fresh-clone evidence above |
+| Package and release upload | `./publish.ps1` and the release manifest |
+| README, report, prior art, and dataset terms | `README.md`, `docs/technical-report.md`, `docs/prior-art.md`, and `THIRD_PARTY.md` |
+
+The final release was checked against the actual app and capture, including a native release archive extraction, executable smoke test and web and sample archive inventories. Remaining evaluation limits are listed in the technical report.

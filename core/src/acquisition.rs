@@ -105,6 +105,7 @@ struct Channel {
     code_spectrum: Vec<Sample>,
     power: Vec<f32>,
     best: AcquisitionPeak,
+    peak_to_sidelobe: f64,
 }
 
 /// Search the first configured milliseconds for the given PRNs. Request at
@@ -141,6 +142,7 @@ pub fn acquire(
         channels.push(Channel {
             code_spectrum,
             power: vec![0.0; DELAY_BINS],
+            peak_to_sidelobe: 0.0,
             best: AcquisitionPeak {
                 prn,
                 code_delay_chips: 0.0,
@@ -154,11 +156,7 @@ pub fn acquire(
     let frequencies: Vec<i32> = (-half..=half)
         .map(|index| (i64::from(index) * i64::from(config.doppler_step_hz)) as i32)
         .collect();
-    let trials = frequencies.len() * channels.len() * DELAY_BINS;
-    let threshold = noise_threshold(
-        config.periods,
-        config.false_alarm_probability / trials as f64,
-    );
+    let threshold = detection_threshold(config, channels.len());
     let mut surface = surface_prn.map(|prn| AcquisitionSurface {
         prn,
         delay_bins: DELAY_BINS,
@@ -204,12 +202,12 @@ pub fn acquire(
         }
     }
 
-    let mut detections: Vec<_> = channels
-        .into_iter()
-        .map(|ch| ch.best)
-        .filter(|peak| peak.peak_to_mean >= threshold)
-        .collect();
-    detections.sort_by(|a, b| b.peak_to_mean.total_cmp(&a.peak_to_mean));
+    let detections = filter_peaks(
+        channels
+            .into_iter()
+            .map(|channel| (channel.best, channel.peak_to_sidelobe)),
+        threshold,
+    );
     Ok(AcquisitionResult {
         detections,
         threshold,
@@ -235,6 +233,9 @@ fn acquisition_grid(
         1.0
     };
     let stride = rate / (DELAY_BINS as f64 * 1000.0);
+    if stride > 1.1 {
+        return Ok(decimate_grid(samples, scale, stride, periods * DELAY_BINS));
+    }
     let grid = (0..periods * DELAY_BINS)
         .map(|index| {
             let index = index as f64 * stride;
@@ -270,6 +271,19 @@ fn score_row(channel: &mut Channel, frequency: i32, surface: &mut Option<Acquisi
     };
     let score = f64::from(high) * scale;
     if score > channel.best.peak_to_mean {
+        // Cross-correlations between PRNs can clear the noise-only threshold.
+        // Compare with the strongest separated peak outside the main lobe.
+        let sidelobe = channel
+            .power
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| {
+                let distance = index.abs_diff(bin);
+                distance.min(DELAY_BINS - distance) > 6
+            })
+            .map(|(_, &value)| value)
+            .fold(0.0, f32::max);
+        channel.peak_to_sidelobe = f64::from(high / sidelobe.max(f32::MIN_POSITIVE));
         let left = f64::from(channel.power[(bin + DELAY_BINS - 1) % DELAY_BINS]);
         let right = f64::from(channel.power[(bin + 1) % DELAY_BINS]);
         let curvature = 2.0 * (left - 2.0 * f64::from(high) + right);
@@ -316,4 +330,149 @@ fn noise_threshold(periods: usize, cell_false_alarm: f64) -> f64 {
         }
     }
     high
+}
+
+/// Nominal cell threshold for a validated acquisition configuration.
+pub fn detection_threshold(config: AcquisitionConfig, prns: usize) -> f64 {
+    let frequencies = 2 * (config.max_doppler_hz / config.doppler_step_hz) as usize + 1;
+    let cells = frequencies * prns * DELAY_BINS;
+    noise_threshold(
+        config.periods,
+        config.false_alarm_probability / cells as f64,
+    )
+}
+
+/// Prepare the 4,096-sample-per-period time grid for an external FFT backend.
+pub fn prepare_acquisition_grid(
+    samples: &[Sample],
+    rate: f64,
+    config: AcquisitionConfig,
+) -> Result<Vec<Sample>, AcquisitionError> {
+    let required = config.required_samples(rate)?;
+    let samples = samples
+        .get(..required)
+        .ok_or(AcquisitionError::ShortCapture { required })?;
+    acquisition_grid(samples, rate, config.periods)
+}
+
+/// Reduce powers from the 32-PRN WGSL batch. Rows use the same score and
+/// separated-sidelobe checks as the CPU search.
+pub fn reduce_acquisition_grid(
+    powers: &[f32],
+    config: AcquisitionConfig,
+) -> Result<AcquisitionResult, AcquisitionError> {
+    config.required_samples(4_000_000.0)?;
+    let half = (config.max_doppler_hz / config.doppler_step_hz) as i32;
+    let frequencies: Vec<i32> = (-half..=half)
+        .map(|index| (i64::from(index) * i64::from(config.doppler_step_hz)) as i32)
+        .collect();
+    let stride = frequencies.len() * DELAY_BINS;
+    if powers.len() != 32 * stride {
+        return Err(AcquisitionError::InvalidSearch);
+    }
+    if powers
+        .iter()
+        .any(|value| !value.is_finite() || *value < 0.0)
+    {
+        return Err(AcquisitionError::NonFiniteSample);
+    }
+    let threshold = detection_threshold(config, 32);
+    let mut candidates = Vec::with_capacity(32);
+    let mut channel = Channel {
+        code_spectrum: Vec::new(),
+        power: vec![0.0; DELAY_BINS],
+        peak_to_sidelobe: 0.0,
+        best: AcquisitionPeak {
+            prn: 0,
+            code_delay_chips: 0.0,
+            doppler_hz: 0.0,
+            peak_to_mean: 0.0,
+        },
+    };
+    for (index, plane) in powers.chunks_exact(stride).enumerate() {
+        channel.best = AcquisitionPeak {
+            prn: (index + 1) as u8,
+            code_delay_chips: 0.0,
+            doppler_hz: 0.0,
+            peak_to_mean: 0.0,
+        };
+        channel.peak_to_sidelobe = 0.0;
+        for (row, &frequency) in plane.as_chunks::<DELAY_BINS>().0.iter().zip(&frequencies) {
+            channel.power.copy_from_slice(row);
+            score_row(&mut channel, frequency, &mut None);
+        }
+        candidates.push((channel.best, channel.peak_to_sidelobe));
+    }
+    let detections = filter_peaks(candidates, threshold);
+    Ok(AcquisitionResult {
+        detections,
+        threshold,
+        surface: None,
+    })
+}
+
+fn decimate_grid(samples: &[Sample], scale: f64, stride: f64, count: usize) -> Vec<Sample> {
+    const PHASES: usize = 32;
+    let half = (8.0 * stride).ceil() as isize;
+    let cutoff = 0.45 / stride;
+    let filters: Vec<Vec<f64>> = (0..PHASES)
+        .map(|phase| {
+            let fraction = phase as f64 / PHASES as f64;
+            let mut taps: Vec<_> = (-half..=half)
+                .map(|tap| {
+                    let x = tap as f64 - fraction;
+                    let moment = TAU * cutoff * x;
+                    let sinc = if x == 0.0 {
+                        2.0 * cutoff
+                    } else {
+                        moment.sin() / (std::f64::consts::PI * x)
+                    };
+                    let angle = std::f64::consts::PI * x / (half as f64 + 1.0);
+                    sinc * (0.42 + 0.50 * angle.cos() + 0.08 * (2.0 * angle).cos())
+                })
+                .collect();
+            let normalization = scale / taps.iter().sum::<f64>();
+            for tap in &mut taps {
+                *tap *= normalization;
+            }
+            taps
+        })
+        .collect();
+
+    (0..count)
+        .map(|index| {
+            let time = index as f64 * stride;
+            let centre = time.floor() as isize;
+            let phase = ((time - centre as f64) * PHASES as f64) as usize;
+            let mut output = [0.0; 2];
+            for (index, &weight) in filters[phase].iter().enumerate() {
+                let source =
+                    (centre + index as isize - half).clamp(0, samples.len() as isize - 1) as usize;
+                let [i, q] = samples[source];
+                output[0] += weight * f64::from(i);
+                output[1] += weight * f64::from(q);
+            }
+            output.map(|value| value as f32)
+        })
+        .collect()
+}
+
+fn filter_peaks(
+    candidates: impl IntoIterator<Item = (AcquisitionPeak, f64)>,
+    threshold: f64,
+) -> Vec<AcquisitionPeak> {
+    let candidates: Vec<_> = candidates.into_iter().collect();
+    // A strong channel can raise the cross-correlation floor for other PRNs.
+    // Near the noise floor the search-wide threshold is the more useful test.
+    let test_shape = candidates.len() > 1
+        && candidates
+            .iter()
+            .any(|(peak, _)| peak.peak_to_mean >= 8.0 * threshold);
+    let mut detections: Vec<_> = candidates
+        .into_iter()
+        .filter(|(peak, shape)| peak.peak_to_mean >= threshold && (!test_shape || *shape >= 2.0))
+        .map(|(peak, _)| peak)
+        .collect();
+    detections.sort_by(|a, b| b.peak_to_mean.total_cmp(&a.peak_to_mean));
+    detections
 }

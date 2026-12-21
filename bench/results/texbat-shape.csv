@@ -1,0 +1,9 @@
+capture,offset_seconds,nominal_label,channels,max_secondary_ratio,shape_score
+cleanStatic,60,clean,4,0.031142,0.043252
+cleanStatic,170,clean,4,0.034344,0.047700
+cleanStatic,200,clean,4,0.039203,0.054448
+cleanStatic,240,clean,4,0.032302,0.044864
+ds3,60,clean,4,0.056144,0.077977
+ds3,170,post_onset,4,0.360074,0.500103
+ds3,200,post_onset,4,0.033221,0.046140
+ds3,240,post_onset,4,0.674471,0.936765

@@ -1,5 +1,9 @@
+#[cfg(feature = "native-gpu")]
+mod gpu;
+
 use pseudorange_core::{
     AcquisitionConfig, Navigator, RawDecoder, Receiver, RinexNav, Sample, SampleFormat, acquire,
+    snapshot_position,
 };
 use std::collections::HashSet;
 use std::error::Error;
@@ -8,9 +12,10 @@ use std::io::{Error as IoError, ErrorKind, Read};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: pseudorange <inspect|acquire|track|decode|solve> <capture> --format <format> --sample-rate <Hz> [--if-hz <Hz>]
-Solve options: --nav <RINEX> --gps-week <week>
-Acquisition options: --periods <ms> --max-doppler <Hz> --doppler-step <Hz>
+Usage: pseudorange <inspect|acquire|track|decode|solve|snapshot|monitor> <capture> --format <format> --sample-rate <Hz> [--if-hz <Hz>]
+Solve options: --nav <RINEX> --gps-week <week> [--tropo on|off]
+Snapshot options: --nav <RINEX> --gps-tow <approximate-seconds> [--gps-week <week>]
+Acquisition options: [--backend cpu|gpu] --periods <ms> --max-doppler <Hz> --doppler-step <Hz>
 Formats: iq-i8, iq-i16, iq-f32, real-i8, real-i16, real-f32
 Captures are headerless and little-endian. IQ values are interleaved I, Q.";
 
@@ -29,6 +34,8 @@ enum Command {
     Track,
     Decode,
     Solve,
+    Snapshot,
+    Monitor,
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
@@ -43,7 +50,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("track") => Command::Track,
         Some("decode") => Command::Decode,
         Some("solve") => Command::Solve,
-        _ => return Err(invalid("expected inspect, acquire, track, decode or solve").into()),
+        Some("snapshot") => Command::Snapshot,
+        Some("monitor") => Command::Monitor,
+        _ => {
+            return Err(invalid(
+                "expected inspect, acquire, track, decode, solve, snapshot or monitor",
+            )
+            .into());
+        }
     };
 
     let path = args.next().ok_or_else(|| invalid("missing capture path"))?;
@@ -58,6 +72,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut seen = HashSet::new();
     let mut nav = None;
     let mut gps_week = None;
+    let mut gps_tow = None;
+    let mut gpu = false;
+    let mut tropo = true;
     while let Some(flag) = args.next() {
         let name = flag
             .into_string()
@@ -88,10 +105,37 @@ fn run() -> Result<(), Box<dyn Error>> {
             "--doppler-step" if !matches!(command, Command::Inspect) => {
                 search.doppler_step_hz = value.parse()?
             }
-            "--nav" if command == Command::Solve => {
+            "--nav"
+                if matches!(
+                    command,
+                    Command::Solve | Command::Snapshot | Command::Monitor
+                ) =>
+            {
                 nav = Some(RinexNav::parse(&std::fs::read_to_string(value)?)?)
             }
-            "--gps-week" if command == Command::Solve => gps_week = Some(value.parse::<i32>()?),
+            "--gps-week"
+                if matches!(
+                    command,
+                    Command::Solve | Command::Snapshot | Command::Monitor
+                ) =>
+            {
+                gps_week = Some(value.parse::<i32>()?)
+            }
+            "--gps-tow" if command == Command::Snapshot => gps_tow = Some(value.parse::<f64>()?),
+            "--tropo" if command == Command::Solve => {
+                tropo = match value.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(invalid("tropo must be on or off").into()),
+                };
+            }
+            "--backend" if command == Command::Acquire => {
+                gpu = match value.as_str() {
+                    "cpu" => false,
+                    "gpu" => true,
+                    _ => return Err(invalid("backend must be cpu or gpu").into()),
+                };
+            }
             _ => return Err(invalid(format!("unknown option {name}")).into()),
         }
     }
@@ -105,17 +149,39 @@ fn run() -> Result<(), Box<dyn Error>> {
             let bytes_needed = search.required_samples(rate)? * format.frame_bytes();
             let mut bytes = Vec::with_capacity(bytes_needed);
             file.take(bytes_needed as u64).read_to_end(&mut bytes)?;
-            search_capture(&bytes, decoder, rate, search)
+            search_capture(&bytes, decoder, rate, search, gpu)
         }
         Command::Inspect => inspect(file, decoder, rate),
-        Command::Track | Command::Decode | Command::Solve => {
+        Command::Snapshot => {
+            let nav = nav.ok_or_else(|| invalid("snapshot requires --nav"))?;
+            let tow = gps_tow.ok_or_else(|| invalid("snapshot requires --gps-tow"))?;
+            let week = gps_week.unwrap_or(nav.records[0].week);
+            let bytes_needed = search.required_samples(rate)? * format.frame_bytes();
+            let mut bytes = Vec::with_capacity(bytes_needed);
+            file.take(bytes_needed as u64).read_to_end(&mut bytes)?;
+            let mut decoder = decoder;
+            let mut samples = Vec::new();
+            decoder.push(&bytes, &mut samples)?;
+            decoder.finish()?;
+            let solution = snapshot_position(&samples, rate, &nav, week, tow, search)?;
+            println!(
+                "Snapshot: {} ms, {} acquired PRNs",
+                search.periods,
+                solution.peaks.len()
+            );
+            println!("Coarse ECEF (m): {:?}", solution.coarse_ecef_m);
+            print_fix(week, solution.fix);
+            Ok(())
+        }
+        Command::Track | Command::Decode | Command::Solve | Command::Monitor => {
             let reference_week = gps_week
                 .or_else(|| nav.as_ref()?.records.first().map(|record| record.week))
                 .unwrap_or_else(current_gps_week);
             if reference_week < 0 {
                 return Err(invalid("GPS week must be nonnegative").into());
             }
-            let navigator = Navigator::new(rate, reference_week, nav);
+            let mut navigator = Navigator::new(rate, reference_week, nav);
+            navigator.set_troposphere(tropo);
             track_capture(file, decoder, rate, search, command, navigator)
         }
     }
@@ -126,12 +192,29 @@ fn search_capture(
     mut decoder: RawDecoder,
     rate: f64,
     search: AcquisitionConfig,
+    gpu: bool,
 ) -> Result<(), Box<dyn Error>> {
     let mut samples = Vec::new();
     decoder.push(bytes, &mut samples)?;
     decoder.finish()?;
     let prns: Vec<_> = (1..=32).collect();
-    let result = acquire(&samples, rate, &prns, search, None)?;
+    let begin = std::time::Instant::now();
+    let result = if gpu {
+        #[cfg(feature = "native-gpu")]
+        {
+            gpu::acquire(&samples, rate, search)?
+        }
+        #[cfg(not(feature = "native-gpu"))]
+        {
+            return Err(invalid("GPU support requires building with --features native-gpu").into());
+        }
+    } else {
+        acquire(&samples, rate, &prns, search, None)?
+    };
+    eprintln!(
+        "Acquisition elapsed: {:.3} ms",
+        begin.elapsed().as_secs_f64() * 1000.0
+    );
     println!("Peak-to-mean threshold: {:.3}", result.threshold);
     println!("PRN    delay (chips)    Doppler (Hz)    peak/mean");
     for peak in &result.detections {
@@ -178,6 +261,8 @@ fn track_capture(
     let mut epochs = Vec::new();
     let mut summaries = [None; 33];
     let mut frames = 0;
+    let mut processed = 0;
+    let mut next_check = rate as usize;
     read_samples(file, decoder, |samples| {
         epochs.clear();
         receiver.push(samples, &mut epochs)?;
@@ -193,6 +278,26 @@ fn track_capture(
                 println!(
                     "PRN {:02} subframe {} TOW {} s (next), end sample {:.3}",
                     epoch.prn, frame.id, frame.next_tow_seconds, frame.end_sample
+                );
+            }
+        }
+        processed += samples.len();
+        if command == Command::Monitor && processed >= next_check {
+            next_check += rate as usize;
+            if let Ok(result) = navigator.integrity_scores(&[]) {
+                println!(
+                    "Integrity at {:.3} s: {} (score {:.3}, clock {:.3}, strengths {:.3}, range {:.3}, Doppler {:.3})",
+                    processed as f64 / rate,
+                    if result.maximum() >= 1.0 {
+                        "alert"
+                    } else {
+                        "within thresholds"
+                    },
+                    result.maximum(),
+                    result.clock,
+                    result.uniform_strength,
+                    result.range,
+                    result.doppler
                 );
             }
         }
@@ -214,24 +319,7 @@ fn track_capture(
     }
     if command == Command::Solve {
         let (week, fix) = navigator.fix()?;
-        println!("GPS week {week}, TOW {:.9} s", fix.gps_tow_seconds);
-        println!(
-            "ECEF (m): {:.3}, {:.3}, {:.3}",
-            fix.ecef_m[0], fix.ecef_m[1], fix.ecef_m[2]
-        );
-        println!(
-            "WGS84: {:.9}, {:.9}, height {:.3} m",
-            fix.geodetic.latitude_deg, fix.geodetic.longitude_deg, fix.geodetic.height_m
-        );
-        if let Some(velocity) = fix.velocity_mps {
-            println!(
-                "ECEF velocity (m/s): {:.4}, {:.4}, {:.4}",
-                velocity[0], velocity[1], velocity[2]
-            );
-        }
-        for (prn, residual) in fix.residuals_m {
-            println!("PRN {prn:02} residual {residual:+.3} m");
-        }
+        print_fix(week, fix);
     }
     Ok(())
 }
@@ -267,4 +355,28 @@ fn current_gps_week() -> i32 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
     (unix_seconds.saturating_sub(315_964_800) / 604_800) as i32
+}
+
+fn print_fix(week: i32, fix: pseudorange_core::Fix) {
+    println!("GPS week {week}, TOW {:.9} s", fix.gps_tow_seconds);
+    println!(
+        "ECEF (m): {:.3}, {:.3}, {:.3}",
+        fix.ecef_m[0], fix.ecef_m[1], fix.ecef_m[2]
+    );
+    println!(
+        "WGS84: {:.9}, {:.9}, height {:.3} m",
+        fix.geodetic.latitude_deg, fix.geodetic.longitude_deg, fix.geodetic.height_m
+    );
+    if let Some(velocity) = fix.velocity_mps {
+        println!(
+            "ECEF velocity (m/s): {:.4}, {:.4}, {:.4}",
+            velocity[0], velocity[1], velocity[2]
+        );
+    }
+    if let Some(prn) = fix.excluded_prn {
+        println!("Residual check excluded PRN {prn:02}");
+    }
+    for (prn, residual) in fix.residuals_m {
+        println!("PRN {prn:02} residual {residual:+.3} m");
+    }
 }

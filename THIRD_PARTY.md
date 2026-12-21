@@ -40,3 +40,14 @@ is original and the specification PDF is fetched anonymously as a reference.
 - The reference antenna ECEF position is published in Daniel Estévez's
   [Timing SDR recordings with GPS](https://destevez.net/2022/03/timing-sdr-recordings-with-gps/).
 - [RINEX 3.05](https://files.igs.org/pub/data/format/rinex305.pdf) is the navigation record reference for the RINEX reader.
+
+
+## Simulators, map and build tools
+
+- Takuji Ebinuma's [GPS-SDR-SIM](https://github.com/osqzss/gps-sdr-sim) is MIT licensed. The simulation benchmark builds revision `28ca29a6719475195e3aabd5930c4ed02d67190f` from its anonymous GitHub archive in `target/external`, preserving the upstream license file and sample navigation input there. Its generated comparison files are local bench inputs.
+- University of Texas [TEXBAT](https://radionavlab.ae.utexas.edu/texbat/) is used under the published research-use terms. A bench script fetches short windows anonymously from the official archive using HTTP ranges and stores them outside Git and release packages.
+- The web map contains Natural Earth's [110m land GeoJSON](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_land.geojson), fetched anonymously from the public repository. The data is in the public domain. [Natural Earth terms](https://www.naturalearthdata.com/about/terms-of-use/)
+- The optional native build uses [wgpu](https://crates.io/crates/wgpu) 27.0.1 and [pollster](https://crates.io/crates/pollster) 0.4.0, both dual-licensed MIT or Apache-2.0. Cargo retrieves their locked transitive dependencies from crates.io. Release bundles include their available license and notice files and a generated registry inventory.
+- The browser build uses [Vite](https://www.npmjs.com/package/vite) 8.4.5 under MIT, [TypeScript](https://www.npmjs.com/package/typescript) 6.0.3 under Apache-2.0, and [WebGPU Types](https://www.npmjs.com/package/@webgpu/types) 0.1.74 under BSD-3-Clause. The anonymous npm downloads are pinned in `web/package-lock.json`. The release web package includes Vite's license text.
+- CI references the MIT-licensed [setup-node v6 action](https://github.com/actions/setup-node). Local browser verification uses [Playwright Core](https://www.npmjs.com/package/playwright-core) under Apache-2.0 and its anonymously downloadable Chromium test build kept under `target`.
+- Benchmark plots use [Matplotlib](https://pypi.org/project/matplotlib/) 3.11.2, fetched anonymously into an isolated Python environment. Plots and showcase video are generated locally. FFmpeg is a local build tool and is excluded from the release.

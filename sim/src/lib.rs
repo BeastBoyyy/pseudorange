@@ -1,5 +1,10 @@
 //! Deterministic numerical IQ capture fixtures.
 
+mod nav_fixture;
+mod orbit_capture;
+
+pub use orbit_capture::{OrbitCapture, write_orbit_capture};
+
 use pseudorange_core::{CA_CODE_LENGTH, Sample, ca_code};
 use std::f64::consts::TAU;
 use std::fmt;

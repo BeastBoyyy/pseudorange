@@ -1,0 +1,7 @@
+backend,run,elapsed_ms,adapter
+cpu,1,2760,CPU / WASM
+cpu,2,2627,CPU / WASM
+cpu,3,2729,CPU / WASM
+gpu,1,322,WebGPU nvidia lovelace
+gpu,2,275,WebGPU nvidia lovelace
+gpu,3,273,WebGPU nvidia lovelace

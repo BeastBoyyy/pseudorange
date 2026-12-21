@@ -1,5 +1,6 @@
 use pseudorange_core::{
-    BroadcastEphemeris, GPS_L1_HZ, Observation, SPEED_OF_LIGHT, earth_rotation, solve_position,
+    BroadcastEphemeris, GPS_L1_HZ, Observation, SPEED_OF_LIGHT, checked_position, earth_rotation,
+    solve_position,
 };
 
 fn ephemeris(prn: u8, ascending_node: f64, mean_anomaly: f64) -> BroadcastEphemeris {
@@ -96,6 +97,18 @@ fn solves_position_time_and_doppler_velocity() {
     assert!((fix.gps_tow_seconds - time).abs() < 1e-9);
     assert!(velocity_error < 0.1);
     assert!(solve_position(&observations[..3], None, false).is_err());
+    let mut faulty = observations.clone();
+    faulty[4].sv_tow_seconds -= 400.0 / SPEED_OF_LIGHT;
+    let repaired = checked_position(&faulty, None, false).unwrap();
+    assert_eq!(repaired.excluded_prn, Some(5));
+    assert!(
+        repaired
+            .ecef_m
+            .iter()
+            .zip(reference)
+            .all(|(&actual, expected)| (actual - expected).abs() < 0.02)
+    );
+
     observations[7].ephemeris.prn = 1;
     assert!(solve_position(&observations, None, false).is_err());
 }

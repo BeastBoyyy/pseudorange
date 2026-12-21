@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 const EPOCHS_PER_BIT: usize = 20;
 const SYNC_EPOCHS: usize = 400;
+const MAX_SYNC_EPOCHS: usize = 4000;
 const BITS_PER_WORD: usize = 30;
 const BITS_PER_FRAME: usize = 300;
 const SECONDS_PER_WEEK: u32 = 604_800;
@@ -17,11 +18,13 @@ pub struct TimedBit {
     pub end_sample: f64,
 }
 
-/// Finds the 20 ms symbol boundaries that maximize prompt coherent power.
-/// Buffering the startup epochs allows the chosen aligner to replay them.
+/// Finds 20 ms symbol boundaries from recurring BPSK sign transitions.
+/// Buffering startup epochs allows the aligner to replay complete symbols.
 #[derive(Default)]
 pub struct BitSynchronizer {
     startup: Vec<(f32, f64)>,
+    transitions: [f64; 20],
+    edge_counts: [usize; 20],
     aligned: bool,
     partial_sum: f64,
     partial_len: usize,
@@ -33,29 +36,39 @@ impl BitSynchronizer {
             self.consume(prompt_i, end_sample, output);
             return;
         }
+        if let Some(&(previous, _)) = self.startup.last()
+            && previous.is_sign_negative() != prompt_i.is_sign_negative()
+        {
+            let phase = self.startup.len() % EPOCHS_PER_BIT;
+            self.transitions[phase] += f64::from(previous.abs().min(prompt_i.abs()));
+            self.edge_counts[phase] += 1;
+        }
         self.startup.push((prompt_i, end_sample));
         if self.startup.len() < SYNC_EPOCHS {
             return;
         }
 
-        let mut best = (0, f64::NEG_INFINITY);
-        for offset in 0..EPOCHS_PER_BIT {
-            let blocks = self.startup[offset..].as_chunks::<EPOCHS_PER_BIT>().0;
-            let coherence = blocks
-                .iter()
-                .map(|block| {
-                    let sum = block.iter().map(|&(i, _)| f64::from(i)).sum::<f64>();
-                    sum * sum
-                })
-                .sum::<f64>()
-                / blocks.len() as f64;
-            if coherence > best.1 {
-                best = (offset, coherence);
+        let mut ranked =
+            std::array::from_fn::<_, EPOCHS_PER_BIT, _>(|index| (index, self.transitions[index]));
+        ranked.sort_by(|left, right| right.1.total_cmp(&left.1));
+        let (best, strength) = ranked[0];
+        if self.edge_counts[best] < 4 || strength <= 1.8 * ranked[1].1 {
+            if self.startup.len() >= MAX_SYNC_EPOCHS {
+                // Keep index modulo 20 invariant while bounding retained data.
+                self.startup.drain(..EPOCHS_PER_BIT);
+                self.transitions
+                    .iter_mut()
+                    .for_each(|strength| *strength *= 0.98);
+                self.edge_counts
+                    .iter_mut()
+                    .for_each(|count| *count = (*count).min(4));
             }
+            return;
         }
+
         self.aligned = true;
         let samples = std::mem::take(&mut self.startup);
-        for &(i, end) in &samples[best.0..] {
+        for &(i, end) in &samples[best..] {
             self.consume(i, end, output);
         }
     }
@@ -196,12 +209,16 @@ pub fn decode_lnav_word(received: u32, prior_parity: u8) -> Option<u32> {
     }
     let inversion = if prior_parity & 1 == 1 { DATA_MASK } else { 0 };
     let data = (received >> 6) ^ inversion;
+    (received & 63 == parity_for(data, prior_parity)).then_some(data)
+}
+
+fn parity_for(data: u32, prior_parity: u8) -> u32 {
     let mut expected = 0;
     for (mask, previous_bit) in LNAV_PARITY {
         let parity = ((data & mask).count_ones() ^ u32::from(prior_parity >> previous_bit)) & 1;
         expected = (expected << 1) | parity;
     }
-    (received & 63 == expected).then_some(data)
+    expected
 }
 
 /// Expand the broadcast ten-bit week to the nearest week in an explicit era.
@@ -250,4 +267,11 @@ impl NavigationChannel {
         }
         frame
     }
+}
+
+/// Build an LNAV word for an offline receiver fixture.
+pub fn encode_lnav_word(data: u32, prior_parity: u8) -> u32 {
+    let data = data & DATA_MASK;
+    let inversion = if prior_parity & 1 == 1 { DATA_MASK } else { 0 };
+    ((data ^ inversion) << 6) | parity_for(data, prior_parity & 3)
 }

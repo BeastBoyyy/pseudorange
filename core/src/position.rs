@@ -37,6 +37,8 @@ pub struct Fix {
     pub clock_drift_mps: Option<f64>,
     pub iterations: Vec<[f64; 3]>,
     pub residuals_m: Vec<(u8, f64)>,
+    pub excluded_prn: Option<u8>,
+    pub sky_positions: Vec<(u8, f64, f64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +47,7 @@ pub enum PositionError {
     InvalidObservation,
     PoorGeometry,
     NoConvergence,
+    InconsistentMeasurements,
 }
 
 impl fmt::Display for PositionError {
@@ -53,6 +56,9 @@ impl fmt::Display for PositionError {
             Self::InsufficientSatellites => write!(out, "at least four observations are required"),
             Self::InvalidObservation => write!(out, "invalid or repeated satellite observation"),
             Self::PoorGeometry => write!(out, "satellite geometry is singular"),
+            Self::InconsistentMeasurements => {
+                write!(out, "position observations failed residual consistency")
+            }
             Self::NoConvergence => write!(out, "position iteration did not converge"),
         }
     }
@@ -119,7 +125,7 @@ pub fn solve_position(
         for range in &ranges {
             let (distance, line_of_sight) = geometry(range, position);
             let delay = geographic.map_or(0.0, |geographic| {
-                atmosphere(
+                atmospheric_delay(
                     geographic,
                     line_of_sight,
                     time_reference,
@@ -145,15 +151,18 @@ pub fn solve_position(
             let mut velocity = NormalEquations::default();
             let mut velocity_count = 0;
             let mut residuals_m = Vec::with_capacity(ranges.len());
+            let mut sky_positions = Vec::with_capacity(ranges.len());
             for range in &ranges {
                 let (distance, line_of_sight) = geometry(range, position);
-                let delay = atmosphere(
+                let delay = atmospheric_delay(
                     geographic,
                     line_of_sight,
                     tow,
                     ionosphere,
                     apply_troposphere,
                 );
+                let (azimuth, elevation) = look_angles(geographic, line_of_sight);
+                sky_positions.push((range.prn, azimuth.to_degrees(), elevation.to_degrees()));
                 residuals_m.push((range.prn, range.corrected_range_m - distance - bias - delay));
                 if let Some(range_rate) = range.corrected_rate_mps {
                     let sat_velocity =
@@ -177,6 +186,8 @@ pub fn solve_position(
                 clock_drift_mps: speed.map(|speed| speed[3]),
                 iterations,
                 residuals_m,
+                sky_positions,
+                excluded_prn: None,
             });
         }
     }
@@ -224,7 +235,7 @@ fn geometry(range: &Range, receiver: [f64; 3]) -> (f64, [f64; 3]) {
     (distance, delta.map(|axis| axis / distance))
 }
 
-fn atmosphere(
+pub fn atmospheric_delay(
     receiver: Geodetic,
     los: [f64; 3],
     tow: f64,
@@ -232,19 +243,15 @@ fn atmosphere(
     tropo: bool,
 ) -> f64 {
     let lat = receiver.latitude_deg.to_radians();
-    let lon = receiver.longitude_deg.to_radians();
-    let (sin_lat, cos_lat) = lat.sin_cos();
-    let (sin_lon, cos_lon) = lon.sin_cos();
-    let east = dot(los, [-sin_lon, cos_lon, 0.0]);
-    let north = dot(los, [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat]);
-    let up = dot(los, [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat]);
-    let elevation = up.clamp(-1.0, 1.0).asin().max(5_f64.to_radians());
+    let (azimuth, elevation) = look_angles(receiver, los);
+    let elevation = elevation.max(5_f64.to_radians());
     let mut correction = ionosphere.map_or(0.0, |model| {
         let elevation_sc = elevation / PI;
         let psi = 0.0137 / (elevation_sc + 0.11) - 0.022;
-        let azimuth = east.atan2(north);
+
         let latitude = (lat / PI + psi * azimuth.cos()).clamp(-0.416, 0.416);
-        let longitude = lon / PI + psi * azimuth.sin() / (PI * latitude).cos();
+        let longitude =
+            receiver.longitude_deg / 180.0 + psi * azimuth.sin() / (PI * latitude).cos();
         let geomagnetic_lat = latitude + 0.064 * (PI * (longitude - 1.617)).cos();
         let local_time = (43_200.0 * longitude + tow).rem_euclid(86_400.0);
         let amplitude = polynomial(model.alpha, geomagnetic_lat).max(0.0);
@@ -278,21 +285,21 @@ fn row(los: [f64; 3]) -> [f64; 4] {
     [-los[0], -los[1], -los[2], 1.0]
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn norm(coordinates: [f64; 3]) -> f64 {
+pub(crate) fn norm(coordinates: [f64; 3]) -> f64 {
     dot(coordinates, coordinates).sqrt()
 }
 
 #[derive(Default)]
-struct NormalEquations {
+pub(crate) struct NormalEquations {
     augmented: [[f64; 5]; 4],
 }
 
 impl NormalEquations {
-    fn add(&mut self, design: [f64; 4], residual: f64, weight: f64) {
+    pub(crate) fn add(&mut self, design: [f64; 4], residual: f64, weight: f64) {
         for (i, output) in self.augmented.iter_mut().enumerate() {
             let factor = design[i] * weight;
             for (value, coefficient) in output[..4].iter_mut().zip(design) {
@@ -302,7 +309,7 @@ impl NormalEquations {
         }
     }
 
-    fn solve(mut self) -> Option<[f64; 4]> {
+    pub(crate) fn solve(mut self) -> Option<[f64; 4]> {
         for i in 0..4 {
             let pivot = (i..4).max_by(|&left, &right| {
                 self.augmented[left][i]
@@ -333,4 +340,16 @@ impl NormalEquations {
             .all(|value| value.is_finite())
             .then_some(solved)
     }
+}
+
+fn look_angles(receiver: Geodetic, los: [f64; 3]) -> (f64, f64) {
+    let (sin_lat, cos_lat) = receiver.latitude_deg.to_radians().sin_cos();
+    let (sin_lon, cos_lon) = receiver.longitude_deg.to_radians().sin_cos();
+    let east = dot(los, [-sin_lon, cos_lon, 0.0]);
+    let north = dot(los, [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat]);
+    let up = dot(los, [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat]);
+    (
+        east.atan2(north).rem_euclid(TAU),
+        up.clamp(-1.0, 1.0).asin(),
+    )
 }

@@ -21,6 +21,7 @@ pub struct Receiver {
 pub enum ReceiverError {
     Acquisition(AcquisitionError),
     Tracking(InvalidTrackingSeed),
+    AlreadyInitialized,
 }
 
 impl fmt::Display for ReceiverError {
@@ -28,6 +29,7 @@ impl fmt::Display for ReceiverError {
         match self {
             Self::Acquisition(error) => error.fmt(out),
             Self::Tracking(error) => error.fmt(out),
+            Self::AlreadyInitialized => write!(out, "receiver already has input"),
         }
     }
 }
@@ -58,6 +60,25 @@ impl Receiver {
         self.acquisition.as_ref()
     }
 
+    /// Supply external acquisition peaks before streaming sample zero.
+    pub fn seed(&mut self, result: AcquisitionResult) -> Result<(), ReceiverError> {
+        if self.acquisition.is_some() || !self.initial_samples.is_empty() {
+            return Err(ReceiverError::AlreadyInitialized);
+        }
+        self.install(result)
+    }
+
+    fn install(&mut self, result: AcquisitionResult) -> Result<(), ReceiverError> {
+        self.channels = result
+            .detections
+            .iter()
+            .map(|&peak| TrackingChannel::new(peak, self.rate))
+            .collect::<Result<_, _>>()
+            .map_err(ReceiverError::Tracking)?;
+        self.acquisition = Some(result);
+        Ok(())
+    }
+
     /// Append epochs in channel order within each chunk. Acquisition runs once
     /// at the start. The original acquisition samples feed the tracking loops.
     pub fn push(
@@ -82,13 +103,7 @@ impl Receiver {
                 self.surface_prn,
             )
             .map_err(ReceiverError::Acquisition)?;
-            self.channels = acquisition
-                .detections
-                .iter()
-                .map(|&peak| TrackingChannel::new(peak, self.rate))
-                .collect::<Result<_, _>>()
-                .map_err(ReceiverError::Tracking)?;
-            self.acquisition = Some(acquisition);
+            self.install(acquisition)?;
             let initial = std::mem::take(&mut self.initial_samples);
             for channel in &mut self.channels {
                 channel.push(&initial, output);

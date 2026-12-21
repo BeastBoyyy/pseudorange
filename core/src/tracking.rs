@@ -70,7 +70,10 @@ impl TrackingChannel {
         }
         let code = ca_code(peak.prn).ok_or(InvalidTrackingSeed)?;
         let length = CA_CODE_LENGTH as f64;
-        let code_phase = (-peak.code_delay_chips).rem_euclid(length) % length;
+        // Acquisition backends use different floating-point FFT implementations.
+        // Set the NCO on the same subchip lattice before its first sample.
+        let delay = (peak.code_delay_chips * 1024.0).round() / 1024.0;
+        let code_phase = (-delay).rem_euclid(length) % length;
         Ok(Self {
             prn: peak.prn,
             code,

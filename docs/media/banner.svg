@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="280" viewBox="0 0 1080 280" role="img" aria-labelledby="title desc">
+  <title id="title">Pseudorange</title>
+  <desc id="desc">Three GPS satellites send pulses to a point on a globe.</desc>
+  <defs>
+    <radialGradient id="planet" cx=".33" cy=".26" r=".82">
+      <stop stop-color="#254956"/><stop offset="1" stop-color="#10232f"/>
+    </radialGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0v24" fill="none" stroke="#283e4c" stroke-width=".6"/>
+    </pattern>
+    <clipPath id="disk"><circle cx="771" cy="146" r="81"/></clipPath>
+  </defs>
+  <rect width="1080" height="280" rx="20" fill="#0a1119"/>
+  <rect x="8" y="8" width="1064" height="264" rx="15" fill="url(#grid)" opacity=".57"/>
+  <rect x="8" y="8" width="1064" height="264" rx="15" fill="none" stroke="#304655"/>
+  <text x="59" y="130" fill="#edf6fb" font-family="Segoe UI, sans-serif" font-size="62" font-weight="700" letter-spacing="-3">Pseudorange</text>
+  <text x="63" y="167" fill="#a2b7c9" font-family="Consolas, monospace" font-size="17">GPS L1 C/A software receiver</text>
+  <g fill="none" stroke="#385969" stroke-width="1">
+    <ellipse cx="771" cy="146" rx="218" ry="70" transform="rotate(-15 771 146)"/>
+    <ellipse cx="771" cy="146" rx="198" ry="76" transform="rotate(23 771 146)"/>
+    <ellipse cx="771" cy="146" rx="176" ry="60" transform="rotate(-42 771 146)"/>
+  </g>
+  <circle cx="771" cy="146" r="81" fill="url(#planet)" stroke="#54838d"/>
+  <g clip-path="url(#disk)" fill="none" stroke="#416677" stroke-width=".8">
+    <ellipse cx="771" cy="146" rx="47" ry="81"/>
+    <ellipse cx="771" cy="146" rx="21" ry="81"/>
+    <path d="M690 146h162M698 115q73 30 146 0M698 179q73-30 146 0"/>
+    <path d="m726 107 23-13 20 5 15 9 21-5 17 16-10 12-21-3-10 11 6 18-19 28-20-15-5-19-18-12z" fill="#3d6570" opacity=".68"/>
+  </g>
+  <g stroke="#66e6dd" stroke-opacity=".40" stroke-dasharray="4 5" fill="none">
+    <path d="M596 77 787 129"/><path d="M925 49 787 129"/><path d="M961 213 787 129"/>
+  </g>
+  <g fill="#66e6dd">
+    <circle cx="596" cy="77" r="5"/><circle cx="925" cy="49" r="5"/><circle cx="961" cy="213" r="5"/>
+    <circle r="3" cx="0" cy="0"><animateMotion path="M596 77 787 129" dur="2.8s" repeatCount="indefinite"/></circle>
+    <circle r="3" cx="0" cy="0"><animateMotion path="M925 49 787 129" dur="2.8s" begin=".34s" repeatCount="indefinite"/></circle>
+    <circle r="3" cx="0" cy="0"><animateMotion path="M961 213 787 129" dur="2.8s" begin=".66s" repeatCount="indefinite"/></circle>
+    <circle cx="787" cy="129" r="4"/>
+  </g>
+  <circle cx="787" cy="129" r="35" fill="none" stroke="#f3bc70" opacity=".8">
+    <animate attributeName="r" values="35;7;7;35" keyTimes="0;.70;.91;1" dur="2.8s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values=".1;.85;.75;.1" dur="2.8s" repeatCount="indefinite"/>
+  </circle>
+</svg>

@@ -1,0 +1,7 @@
+"backend","run","elapsed_ms","dispatch_readback_ms","adapter"
+"cpu","1","2157.867","",""
+"cpu","2","2176.807","",""
+"cpu","3","2222.798","",""
+"gpu","1","863.430","41.156","NVIDIA GeForce RTX 4050 Laptop GPU (Vulkan)"
+"gpu","2","840.246","42.009","NVIDIA GeForce RTX 4050 Laptop GPU (Vulkan)"
+"gpu","3","822.108","36.591","NVIDIA GeForce RTX 4050 Laptop GPU (Vulkan)"

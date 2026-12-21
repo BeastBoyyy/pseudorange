@@ -1,0 +1,3 @@
+"scenario","fixes","median_position_m","p95_position_m","median_velocity_mps","p95_velocity_mps"
+"independent-static","35","2.361699","6.871926","0.016119","0.039455"
+"orbit-motion","8","12.225692","13.970989","0.040204","0.046463"

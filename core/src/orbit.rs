@@ -67,7 +67,7 @@ impl BroadcastEphemeris {
         }
     }
 
-    fn position_and_clock(&self, tow: f64) -> ([f64; 3], f64) {
+    pub fn position_and_clock(&self, tow: f64) -> ([f64; 3], f64) {
         let tk = wrap_week(tow - self.toe);
         let a = self.sqrt_a * self.sqrt_a;
         let n = (EARTH_GRAVITY / a.powi(3)).sqrt() + self.delta_n;

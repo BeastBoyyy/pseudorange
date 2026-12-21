@@ -4,17 +4,20 @@
 
 | Milestone | Status |
 | --- | --- |
-| M0 Workspace and sample reader | Locally verified. Hosted CI pending. |
+| M0 Workspace and sample reader | Local builds and tests verified. Hosted CI pending. |
 | M1 GPS L1 C/A codes | Verified locally |
-| M2 Synthetic files | Fixed-channel raw capture and direct correlator verified. RINEX simulation pending. |
-| M3 Acquisition | CPU FFT verified on in-house fixture and real IQ. Independent simulator and broader sweeps pending. |
+| M2 Synthetic files | Deterministic fixtures and RINEX-driven streamed capture verified. |
+| M3 Acquisition | Verified on known fixtures, independent simulator and recorded IQ. |
 | M4 Tracking | Fixed-channel 35 and 45 dB-Hz fixtures and real capture verified. |
-| M5 Navigation data | LNAV decoding on RF and quantized ephemeris tests verified. Full simulator comparison pending. |
-| M6 Position and velocity | Solver and RINEX-assisted fix verified. Independent simulator accuracy and motion benchmarks pending. |
+| M5 Navigation data | Verified per field, through receiver-shaped timing and against RINEX from a generated capture. |
+| M6 Position and velocity | Independent static position and in-house motion benchmarks passed. |
 | M7 Real data | Verified against published antenna ECEF position. |
-| M8–M11 | Pending |
+| M8 Speed | Verified with one-logical-processor tracking benchmark. |
+| M9 GPU and browser | Native and browser GPU results verified. Browser fix matches the CLI. |
+| M10 Snapshots | Verified over 2–20 ms on synthetic IQ and 4–20 ms on recorded IQ. |
+| M11 Integrity | Feature-level ROC and delay benchmark and raw TEXBAT slice evidence. |
 | M12 Live capture | Deferred per brief |
-| M13 Showcase and publishing | Pending |
+| M13 Showcase and publishing | Documentation and assets built. Private release pending. |
 
 ## Machine inventory
 
@@ -97,6 +100,40 @@ The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE f
 - `./bench/real-fix.ps1` downloaded or verified both inputs, ran the CLI and generated `bench/results/real-fix.csv`. The single final fix used six healthy PRNs and was 5.756 m in 3D from Daniel Estévez's integer-metre reference ECEF antenna coordinates. The reference method is Euclidean distance in ECEF. Tests ran on the Windows machine inventoried above.
 - Estimated ECEF (m) was (4840401.292, −312930.763, 4128943.423). The reference is (4840402, −312932, 4128949). The 15-second capture provided code timing from LNAV. RINEX supplied the satellite ephemerides.
 
-## Next milestone
 
-Benchmark tracking throughput and get the WASM receiver to the same real-data fix as the CLI. Complete the independent generator comparison and full RINEX-driven simulation.
+## Completion evidence by milestone
+
+- **M2** `./bench/simulation-validation.ps1` generated and reused a 24 s RINEX-driven moving capture. The simulator streams native float32 IQ from broadcast orbits, code delays, range rates, LNAV data and Gaussian noise. The shorter fixture API also accepts multiple components for echo tests. Both generator paths write numerical files.
+- **M3** `cargo test --locked -p pseudorange-sim --test acquisition` checks fractional phases and Doppler against known truth. The independent GPS-SDR-SIM capture at 4 Msps yielded the 12 PRNs listed in its log, plus one cross-correlation candidate. The first 10 ms solve configuration later rejected the extra candidate at the navigation stage. The real capture and the 32-file noise sweep provide separate evidence.
+- **M4** `cargo test --release --locked -p pseudorange-sim --test tracking -- --nocapture` checks lock and C/N0 after settling at 35 and 45 dB-Hz and 69 error-free decisions at 45 dB-Hz.
+- **M5** `cargo test --locked -p pseudorange-core --test lnav --test navigation_parameters` verifies chained parity, bit phase through constant symbols, rollover and navigation fields. The moving capture decoded over IQ and compared nine recovered satellite ephemeris sets to matching RINEX issues. `bench/results/orbit-motion.csv` reports the propagated ECEF and clock differences at the solution epochs. The validation checks each trajectory epoch against the input RINEX.
+- **M6** `./bench/simulation-validation.ps1` reported a 2.362 m median and 6.872 m p95 position error over 35 independent static fixes. Tropospheric correction is disabled for the static run, consistent with the independent simulator. The moving capture gave 0.0402 m/s median and 0.0465 m/s p95 velocity error across eight fixes. Error statistics in `bench/results/simulation-summary.csv` use the configured coordinate and velocity truth.
+- **M7** The shared tracking-seed grid changed the final rerun of `./bench/real-fix.ps1` to 5.818 m 3D error. The current result is (4840401.257, −312930.769, 4128943.362) m against the published reference (4840402, −312932, 4128949) m. `bench/results/real-fix.csv` is the current evidence.
+- **M8** `./bench/tracking-speed.ps1` pins the child process to one logical processor. At 4 Msps, medians were 2.25× real time with eight channels and 1.56× with twelve. At 8 Msps, the corresponding medians were 1.24× and 0.82×. See `bench/results/tracking-speed.csv` for file and epoch counts.
+- **M9** `./bench/native-acquisition.ps1` matched the native CPU and GPU peak tables at printed precision and recorded setup-inclusive medians of 2,177 and 840 ms. `node bench/web-acquisition.mjs` measured browser medians of 2,729 and 275 ms. Chromium runs of `tests/web-real-fix.mjs` with `PSEUDORANGE_BACKEND=cpu` and `gpu` recovered 14 subframes and the same final ECEF to printed precision. `node tests/wasm-real-fix.mjs` verifies the WASM binding directly.
+- **M10** `./bench/snapshot.ps1` and `python bench/plot_results.py` produced `bench/results/snapshot.csv` and the accuracy figure. The 2 ms synthesized snapshot fixed at 14.30 m error, and the 2 ms real snapshot yielded no fix. The 12 ms real snapshot gave 11.63 m error.
+- **M11** `cargo run --release --locked -p pseudorange-sim --example integrity_bench -- roc` and its `delay` mode generated the ROC and delay tables using receiver feature logs. At the nominal threshold, event rates were 62/64, 64/64 and 64/64 across the three conditions. No clean evaluation epoch crossed the threshold. The `monitor` CLI runs clock, strength, range and Doppler consistency checks beside the receiver. `node bench/fetch-texbat-windows.mjs` and `cargo run --release --locked -p pseudorange-sim --example texbat_shape -- target/datasets/texbat-windows` evaluated raw TEXBAT slices. The peak-shape score distinguished some post-onset windows and no sampled window crossed the nominal alarm threshold. `bench/results/texbat-shape.csv` records the individual results.
+- **M12** Live hardware capture is on the roadmap.
+- **M13** The repository includes the animated SVG, measured hero and stage GIFs, technical report, citations, license inventory, and the private release script. The prior-art review supports the technical-report route. The rendered media is from a verified browser run and the hero GIF is below 8 MB.
+
+## Build and verification commands
+
+```powershell
+cargo fmt --all --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+./build-web.ps1
+node tests/wasm-smoke.mjs
+./bench/real-fix.ps1
+node tests/wasm-real-fix.mjs
+./bench/simulation-validation.ps1
+./bench/tracking-speed.ps1
+./bench/native-acquisition.ps1
+./bench/snapshot.ps1
+```
+
+For the browser tests, install the test runner into the ignored build tree with `npm install --prefix target/browser-test playwright-core`. Set `PLAYWRIGHT_BROWSERS_PATH` to this checkout's `target/browser-cache` and run `node target/browser-test/node_modules/playwright-core/cli.js install chromium`. Serve the built app with `npm run preview -- --port 4173` from `web`. Then run the browser tests and capture script from the project root. `./bench/encode-showcase.ps1` produces the GIFs and release MP4 from the recorded run.
+
+## Release state
+
+Local implementation and evaluation are verified. Fresh-clone verification, first hosted CI run, and publication remain to be confirmed. The signed-in GitHub account can publish to its private repository via `./publish.ps1`.

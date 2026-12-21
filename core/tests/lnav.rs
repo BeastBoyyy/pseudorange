@@ -95,3 +95,30 @@ fn word_bits() -> impl Iterator<Item = bool> {
     RAW.into_iter()
         .flat_map(|word| (0..30).rev().map(move |index| word & (1 << index) != 0))
 }
+
+#[test]
+fn synchronizer_waits_through_a_long_constant_symbol_run() {
+    let mut sync = BitSynchronizer::default();
+    let mut bits = Vec::new();
+    let offset = 7;
+    let constant_symbols = 85;
+    let symbol = |n: usize| n >= constant_symbols && n % 2 == 1;
+    for ms in 0..1650 {
+        let amplitude = 1.0 + ((ms * 41 % 57) as f32 - 28.0) * 0.004;
+        sync.push(amplitude, (ms + 1) as f64 * 4_000.0, &mut bits);
+    }
+    assert!(bits.is_empty());
+    for ms in 1650..2000 {
+        let value = if symbol((ms + offset) / 20) {
+            -1.0
+        } else {
+            1.0
+        };
+        sync.push(value, (ms + 1) as f64 * 4_000.0, &mut bits);
+    }
+    assert!(!bits.is_empty());
+    for (i, bit) in bits.iter().enumerate() {
+        assert_eq!(bit.value, symbol(i + 1));
+        assert_eq!(bit.end_sample, ((i + 2) * 20 - offset) as f64 * 4_000.0);
+    }
+}

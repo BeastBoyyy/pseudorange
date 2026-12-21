@@ -4,5 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+native-gpu = ["dep:pollster", "dep:wgpu"]
+
 [dependencies]
 pseudorange-core = { path = "../core" }
+
+pollster = { version = "0.4.0", optional = true }
+wgpu = { version = "27.0.1", default-features = false, features = ["std", "dx12", "vulkan", "metal", "wgsl"], optional = true }

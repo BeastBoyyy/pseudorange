@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#0a1119" />
+    <title>Pseudorange | GPS L1 receiver</title>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">⊙</span>
+        <div><h1>Pseudorange</h1><p>GPS L1 C/A receiver</p></div>
+      </div>
+      <span id="status" class="status" role="status">Waiting for capture</span>
+    </header>
+    <main>
+      <section class="panel capture">
+        <form id="setup">
+          <div class="files">
+            <label id="drop" for="capture">
+              <span id="file-name">Drop or choose an IQ / IF capture</span>
+              <input id="capture" type="file" required />
+            </label>
+            <label class="nav-file">RINEX navigation <span>(optional)</span>
+              <input id="rinex" type="file" accept=".rnx,.nav,.n,.22n" />
+            </label>
+          </div>
+          <div class="controls">
+            <label>Format
+              <select id="format">
+                <option value="iq-i16">IQ · int16 LE</option>
+                <option value="iq-i8">IQ · int8</option>
+                <option value="iq-f32">IQ · float32 LE</option>
+                <option value="real-i8">Real IF · int8</option>
+                <option value="real-i16">Real IF · int16 LE</option>
+                <option value="real-f32">Real IF · float32 LE</option>
+              </select>
+            </label>
+            <label>Sample rate (Hz)<input id="rate" type="number" value="4000000" min="1800000" max="50000000" step="any" required /></label>
+            <label>IF (Hz)<input id="if-hz" type="number" value="0" step="any" required /></label>
+            <label>GPS week<input id="week" type="number" min="0" step="1" required /></label>
+            <label>Surface PRN<input id="prn" type="number" value="12" min="1" max="32" step="1" required /></label>
+            <label>Search backend<select id="backend"><option value="cpu">CPU / WASM</option><option value="gpu">WebGPU</option></select></label>
+            <button id="start" type="submit">Process capture</button>
+            <button id="stop" class="secondary" type="button" disabled>Stop</button>
+          </div>
+        </form>
+        <progress id="progress" value="0" max="1" aria-label="Capture processed"></progress>
+        <div id="progress-caption">Sample data stays on this device.</div>
+      </section>
+      <div class="stage-grid">
+        <section class="panel" aria-labelledby="acq-title">
+          <div class="panel-title"><h2 id="acq-title">Acquisition</h2><label class="inline">View
+            <select id="surface-mode"><option value="3d">Surface</option><option value="heat">Heat map</option></select>
+          </label></div>
+          <canvas id="surface" width="760" height="320" aria-label="Code delay and Doppler correlation plot"></canvas>
+          <div class="axis"><span>Delay · 0–1,023 chips</span><span id="surface-label">Doppler · −10 to +10 kHz</span></div>
+        </section>
+        <section class="panel" aria-labelledby="channel-title">
+          <div class="panel-title"><h2 id="channel-title">Channels</h2><span id="channel-count">0 detected</span></div>
+          <table>
+            <thead><tr><th>PRN</th><th>Delay (chips)</th><th>Doppler (Hz)</th><th>C/N₀ (dB-Hz)</th><th>State</th></tr></thead>
+            <tbody id="channels"><tr><td colspan="5" class="empty">Waiting for acquisition</td></tr></tbody>
+          </table>
+        </section>
+        <section class="panel" aria-labelledby="track-title">
+          <div class="panel-title"><h2 id="track-title">Tracking</h2><span id="track-prn">Select a channel</span></div>
+          <canvas id="tracking" width="760" height="230" aria-label="Early, prompt and late correlator time series"></canvas>
+          <div class="legend"><span class="cyan">Prompt</span><span class="gold">Early</span><span class="purple">Late</span></div>
+        </section>
+        <section class="panel" aria-labelledby="constellation-title">
+          <div class="panel-title"><h2 id="constellation-title">Prompt I/Q</h2></div>
+          <canvas id="constellation" width="440" height="230" aria-label="In-phase and quadrature prompt samples"></canvas>
+        </section>
+        <section class="panel fix" aria-labelledby="fix-title">
+          <div class="panel-title"><h2 id="fix-title">Position and time</h2><span id="fix-ready">Waiting for a fix</span></div>
+          <canvas id="map" width="760" height="285" aria-label="Map of the receiver position and solver iterations"></canvas>
+          <dl><div><dt>Latitude</dt><dd id="lat">—</dd></div><div><dt>Longitude</dt><dd id="lon">—</dd></div>
+            <div><dt>Ellipsoid height</dt><dd id="alt">—</dd></div><div><dt>GPS TOW</dt><dd id="tow">—</dd></div></dl>
+        </section>
+        <section class="panel" aria-labelledby="sky-title">
+          <div class="panel-title"><h2 id="sky-title">Sky plot</h2></div>
+          <canvas id="sky" width="440" height="285" aria-label="Satellite azimuth and elevation"></canvas>
+          <div class="legend"><span>Centre · zenith</span><span>Outer ring · horizon</span></div>
+        </section>
+        <section class="panel navigation" aria-labelledby="nav-title">
+          <div class="panel-title"><h2 id="nav-title">Navigation subframes</h2><span id="frame-count">0 verified</span></div>
+          <ol id="frames"><li class="empty">Waiting for parity-verified LNAV data</li></ol>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

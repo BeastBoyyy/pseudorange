@@ -6,7 +6,8 @@
 | --- | --- |
 | M0 Workspace and sample reader | Locally verified. Hosted CI pending. |
 | M1 GPS L1 C/A codes | Verified locally |
-| M2–M11 | Pending |
+| M2 Synthetic files | Fixed-channel raw capture and direct correlator verified. RINEX simulation pending. |
+| M3–M11 | Pending |
 | M12 Live capture | Deferred per brief |
 | M13 Showcase and publishing | Pending |
 
@@ -50,6 +51,13 @@ The decoder accepts headerless signed I8 and little-endian signed I16 and IEEE f
 - The first 10 chips match IS-GPS-200N Table 3-Ia for each PRN from 1 through 32. The generator returns bipolar chips (0 maps to +1, 1 maps to −1). The test checks unit chips, zero-lag autocorrelation, every other periodic autocorrelation lag, and every periodic cross-correlation lag for each distinct pair.
 - Final checks passed with `cargo test --workspace --locked` (7 tests), `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and the release WASM build and JavaScript smoke test above.
 
+## M2 fixture evidence
+
+- `cargo test -p pseudorange-sim --test capture --locked -- --nocapture` passed. The test wrote a raw IQ file, fed it to the shared decoder in split frames, and recovered PRN 4 at 71 chips and +1,000 Hz and PRN 22 at 991 chips and −2,000 Hz using direct correlation. The second test covered reproducible noise and invalid inputs.
+- `cargo run --locked -p pseudorange-sim -- target/fixtures/m2-demo.iq` wrote 40,000 complex float32 frames at 4 Msps. Create the parent directory first and use a fresh output path.
+- `cargo run --locked -p pseudorange -- inspect target/fixtures/m2-demo.iq --format iq-f32 --sample-rate 4000000` verified 40,000 samples, 0.010000000 s and mean power 1.011574891.
+- The current fixtures model Gaussian noise and fixed code delay, Doppler and signal power. RINEX geometry, navigation bits and receiver trajectory remain pending.
+
 ## Next milestone
 
-M2 starts with a deterministic file fixture and a direct correlator as the independent acquisition check. Verify known code phase and Doppler through the shared raw decoder before adding RINEX-driven signal parameters.
+Implement CPU acquisition and compare its output against the direct reference and noise-only fixtures.

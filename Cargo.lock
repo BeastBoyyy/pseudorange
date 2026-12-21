@@ -35,6 +35,13 @@ name = "pseudorange-core"
 version = "0.1.0"
 
 [[package]]
+name = "pseudorange-sim"
+version = "0.1.0"
+dependencies = [
+ "pseudorange-core",
+]
+
+[[package]]
 name = "pseudorange-wasm"
 version = "0.1.0"
 dependencies = [

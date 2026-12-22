@@ -1,5 +1,16 @@
 # Pseudorange handover
 
+## v0.2.0 review and verification
+
+The current sparse receiver and results are described in [the timing study](docs/sparse-timing.md). The earlier milestone record below describes the v0.1.0 release. The updated measurements supersede its tracking and snapshot rows.
+
+- Continuous tracking passed all four pinned one-core throughput cases with unchanged lock counts. Compare bench/results/tracking-speed-v010.csv with tracking-speed.csv. The benchmark command is ./bench/tracking-speed.ps1.
+- The CLI bursts command and browser Sparse · 1 Hz mode share the same core. For the recorded file both read 2.240 MB out of 240 MB, recovered 15/15 positions and selected a −35 ms correction. The maximum browser CSV discrepancy from the CLI was 0.000007 m. The continuous CPU and WebGPU browser paths each recovered 14 parity-verified subframes and matched the millimetre-rounded CLI ECEF to 0.000320 m.
+- ./bench/burst-study.ps1 produced 77/77 fixes across three files. ./bench/clock-study.ps1 tested 80 starts under three schedules. Both commands run node bench/burst-metrics.mjs. The latter study regenerates Tokyo and Sydney IQ using the pinned external simulator and checks its logged ECEF. The 4.9 ms plan produced 78 usable anchors. The 5 ms control produced 62 after rejecting 16 tied candidates. No shuffled sequence was accepted. The stored trial file includes all rejected cases and the pre-guard timing diagnostic.
+- ./bench/snapshot.ps1 and the plot commands below record the isolated windows. The 2 ms recorded case now yields a position 44.196 m from reference. Single-shot accuracy varies and some longer cases worsened slightly. The two fallback cases over 100 m and limits of the timing evidence are in the report. Prior work overlaps the tracking and time-transfer methods, so the project retains a technical report.
+- Verified cargo fmt --all --check, cargo clippy --workspace --locked --all-targets --all-features -- -D warnings, cargo test --locked --workspace, native GPU release build, ./build-web.ps1, node tests/wasm-smoke.mjs, node tests/wasm-real-fix.mjs, node tests/web-bursts.mjs and both browser backends of tests/web-real-fix.mjs. The browser setup below also applies to the new test. The sparse browser test checks the CSV, sample counts, mode switch and narrow viewport.
+- On a fresh machine run ./bench/simulation-validation.ps1 before the two sparse studies. Regenerate plots with python bench/plot_results.py and python bench/plot_bursts.py in a Matplotlib environment. For packaging, stop the local Vite preview first because Windows locks its native dependencies. Use ./publish.ps1 -Tag v0.2.0. The continuous demo MP4 is retained from the prior release. The new sparse view is shown in docs/media/bursts.png.
+
 ## Status
 
 | Milestone | Status |

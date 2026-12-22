@@ -3,3 +3,4 @@
 /web/dist/
 /web/pkg/
 /dist/
+__pycache__/

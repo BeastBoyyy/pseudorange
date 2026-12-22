@@ -4,13 +4,12 @@ use crate::position::{NormalEquations, dot, norm};
 use crate::{
     AcquisitionConfig, AcquisitionError, AcquisitionPeak, CA_CODE_LENGTH, Fix, GPS_L1_HZ,
     GPS_WEEK_SECONDS, Observation, RinexNav, SPEED_OF_LIGHT, Sample, SatelliteState, acquire,
-    ca_code, earth_rotation, solve_position,
+    earth_rotation, solve_position,
 };
 use std::collections::HashSet;
-use std::f64::consts::TAU;
 use std::fmt;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum SnapshotError {
     Acquisition(AcquisitionError),
     InvalidTime,
@@ -53,6 +52,27 @@ pub fn snapshot_position(
     approximate_tow: f64,
     search: AcquisitionConfig,
 ) -> Result<SnapshotFix, SnapshotError> {
+    let peaks = cold_peaks(
+        samples,
+        rate,
+        navigation,
+        week,
+        approximate_tow,
+        search,
+        false,
+    )?;
+    solve_cold(peaks, navigation, week, approximate_tow, true)
+}
+
+pub(crate) fn cold_peaks(
+    samples: &[Sample],
+    rate: f64,
+    navigation: &RinexNav,
+    week: i32,
+    approximate_tow: f64,
+    search: AcquisitionConfig,
+    use_correlator: bool,
+) -> Result<Vec<AcquisitionPeak>, SnapshotError> {
     if week < 0 || !(0.0..GPS_WEEK_SECONDS).contains(&approximate_tow) {
         return Err(SnapshotError::InvalidTime);
     }
@@ -72,129 +92,185 @@ pub fn snapshot_position(
     let required = search
         .required_samples(rate)
         .map_err(SnapshotError::Acquisition)?;
-    for peak in &mut peaks {
-        peak.doppler_hz = refine_doppler(&samples[..required], rate, *peak, search.periods);
+    let span = (0.75 * f64::from(search.doppler_step_hz)).clamp(200.0, 450.0);
+    peaks = peaks
+        .into_iter()
+        .filter_map(|peak| {
+            let refined = crate::burst::refine(&samples[..required], rate, peak, span)?;
+            if use_correlator {
+                Some(refined)
+            } else {
+                Some(AcquisitionPeak {
+                    doppler_hz: refined.doppler_hz,
+                    ..peak
+                })
+            }
+        })
+        .collect();
+    Ok(peaks)
+}
+
+// A cross-correlation peak can pass the noise threshold and spoil the Doppler
+// initializer. Require six remaining signals for an exclusion attempt.
+pub(crate) fn solve_cold(
+    peaks: Vec<AcquisitionPeak>,
+    nav: &RinexNav,
+    week: i32,
+    tow: f64,
+    tropo: bool,
+) -> Result<SnapshotFix, SnapshotError> {
+    let first = solve_peaks(peaks.clone(), nav, week, tow, tropo, None, false);
+    if first.is_ok() || peaks.len() < 7 {
+        return first;
+    }
+    let mut best = None;
+    for skip in 0..peaks.len() {
+        let mut subset = peaks.clone();
+        subset.remove(skip);
+        if let Ok(mut sol) = solve_peaks(subset, nav, week, tow, tropo, None, false) {
+            let cost = sol.fix.residuals_m.iter().map(|(_, v)| v * v).sum::<f64>();
+            if best.as_ref().is_none_or(|(v, _)| cost < *v) {
+                sol.fix.excluded_prn = Some(peaks[skip].prn);
+                best = Some((cost, sol));
+            }
+        }
+    }
+    best.map_or(first, |(_, sol)| Ok(sol))
+}
+
+pub(crate) fn solve_peaks(
+    peaks: Vec<AcquisitionPeak>,
+    navigation: &RinexNav,
+    week: i32,
+    approximate_tow: f64,
+    tropo: bool,
+    prior: Option<[f64; 3]>,
+    fixed_time: bool,
+) -> Result<SnapshotFix, SnapshotError> {
+    if peaks.len() < 5 {
+        return Err(SnapshotError::InsufficientSatellites);
     }
     let ephemerides: Vec<_> = peaks
         .iter()
-        .map(|peak| {
-            *navigation
-                .ephemeris(peak.prn, week, approximate_tow)
-                .unwrap()
-        })
-        .collect();
+        .map(|p| navigation.ephemeris(p.prn, week, approximate_tow).copied())
+        .collect::<Option<_>>()
+        .ok_or(SnapshotError::InsufficientSatellites)?;
     let states: Vec<_> = ephemerides
         .iter()
         .map(|eph| eph.state_at(approximate_tow - 0.075))
         .collect();
-    let coarse = doppler_position(&peaks, &states).ok_or(SnapshotError::NoCoarsePosition)?;
-
+    let coarse = prior
+        .or_else(|| doppler_position(&peaks, &states))
+        .ok_or(SnapshotError::NoCoarsePosition)?;
     let fractions: Vec<_> = peaks
         .iter()
-        .map(|peak| -peak.code_delay_chips / CA_CODE_LENGTH as f64)
+        .map(|p| -p.code_delay_chips / CA_CODE_LENGTH as f64)
         .collect();
-    let mut best: Option<(f64, f64, Vec<i64>, Fix)> = None;
+    let mut best = None;
     let mut unique = HashSet::new();
-    for x in -1..=1 {
-        for y in -1..=1 {
-            for z in -1..=1 {
+    let radius = if prior.is_some() { 0 } else { 2 };
+    for x in -radius..=radius {
+        for y in -radius..=radius {
+            for z in -radius..=radius {
                 let seed: [f64; 3] = std::array::from_fn(|axis| {
-                    coarse[axis] + 95_000.0 * f64::from([x, y, z][axis])
+                    coarse[axis] + 90_000.0 * f64::from([x, y, z][axis])
                 });
-                let integers: Vec<_> = states
+                // A common fractional clock error must not split the integer
+                // rounding decisions. Form all differences against one PRN.
+                let predicted: Vec<_> = states
                     .iter()
                     .zip(&fractions)
                     .map(|(state, fraction)| {
                         let range =
                             norm(std::array::from_fn(|axis| state.ecef_m[axis] - seed[axis]));
-                        let predicted =
-                            approximate_tow - range / SPEED_OF_LIGHT + state.clock_bias_s;
-                        (1000.0 * predicted - fraction).round() as i64
+                        1000.0 * (approximate_tow - range / SPEED_OF_LIGHT + state.clock_bias_s)
+                            - fraction
                     })
+                    .collect();
+                let integers: Vec<_> = predicted
+                    .iter()
+                    .map(|p| (p - predicted[0]).round() as i64)
                     .collect();
                 if !unique.insert(integers.clone()) {
                     continue;
                 }
-                let mut trial = |offset: f64| {
-                    let observations: Vec<_> = ephemerides
+                let observations: Vec<_> = ephemerides
+                    .iter()
+                    .zip(&peaks)
+                    .zip(fractions.iter().zip(&integers))
+                    .map(|((&ephemeris, peak), (&phase, &integer))| Observation {
+                        ephemeris,
+                        sv_tow_seconds: (predicted[0].round() + integer as f64 + phase) / 1000.0,
+                        doppler_hz: None,
+                        cn0_db_hz: 30.0 + 10.0 * peak.peak_to_mean.log10(),
+                    })
+                    .collect();
+                let solve = |offset: f64| {
+                    let shifted: Vec<_> = observations
                         .iter()
-                        .zip(&peaks)
-                        .zip(fractions.iter().zip(&integers))
-                        .map(|((&ephemeris, peak), (&phase, &integer))| Observation {
-                            ephemeris,
-                            sv_tow_seconds: (integer as f64 + phase) / 1000.0 + offset,
-                            doppler_hz: None,
-                            // Normalize relative weights by correlation strength.
-                            cn0_db_hz: 33.0 + 10.0 * peak.peak_to_mean.log10(),
+                        .map(|obs| Observation {
+                            sv_tow_seconds: obs.sv_tow_seconds + offset,
+                            ..*obs
                         })
                         .collect();
-                    let Ok(fix) = solve_position(&observations, navigation.ionosphere, true) else {
-                        return;
-                    };
-                    if !(-1000.0..=20_000.0).contains(&fix.geodetic.height_m)
-                        || norm(std::array::from_fn(|axis| fix.ecef_m[axis] - coarse[axis]))
-                            > 420_000.0
-                    {
-                        return;
-                    }
-                    let cost = fix
-                        .residuals_m
-                        .iter()
-                        .map(|(_, residual)| residual.powi(2))
-                        .sum::<f64>();
-                    if best.as_ref().is_none_or(|(score, ..)| cost < *score) {
-                        best = Some((cost, offset, integers.clone(), fix));
-                    }
+                    let fix = solve_position(&shifted, navigation.ionosphere, tropo).ok()?;
+                    let cost = fix.residuals_m.iter().map(|(_, v)| v * v).sum::<f64>();
+                    Some((cost, fix))
                 };
-                for step in -8..=8 {
-                    trial(f64::from(step) * 0.25);
+                let Some((cost, fix)) = solve(0.0) else {
+                    continue;
+                };
+                if cost > peaks.len() as f64 * 5000.0_f64.powi(2)
+                    || !(-10_000.0..=30_000.0).contains(&fix.geodetic.height_m)
+                {
+                    continue;
+                }
+                // Profile out xyz and receiver bias. Locally the remaining
+                // squared range error is quadratic in the common time shift.
+                let mut offset = 0.0;
+                let mut solution = (cost, fix);
+                for h in [0.25, 0.025] {
+                    if fixed_time {
+                        break;
+                    }
+                    let (Some((left, _)), Some((right, _))) =
+                        (solve(offset - h), solve(offset + h))
+                    else {
+                        break;
+                    };
+                    let curvature = left + right - 2.0 * solution.0;
+                    if curvature <= 1e-6 {
+                        break;
+                    }
+                    let candidate =
+                        (offset + 0.5 * h * (left - right) / curvature).clamp(-2.0, 2.0);
+                    if let Some(trial) = solve(candidate)
+                        && trial.0 < solution.0
+                    {
+                        offset = candidate;
+                        solution = trial;
+                    } else {
+                        break;
+                    }
+                }
+                let (score, fix) = solution;
+                if (-1000.0..=20_000.0).contains(&fix.geodetic.height_m)
+                    && norm(std::array::from_fn(|i| fix.ecef_m[i] - coarse[i])) < 420_000.0
+                    && score <= 45.0_f64.powi(2) * (peaks.len() - 4) as f64
+                    && best.as_ref().is_none_or(|(old, _)| score < *old)
+                {
+                    best = Some((score, fix));
                 }
             }
         }
     }
-    let (_, mut offset, ints, mut fix) = best.ok_or(SnapshotError::NoConsistentFix)?;
-    // Refine common coarse time. The integer code ambiguities stay fixed.
-    for spacing in [0.05, 0.01, 0.002] {
-        let mut best_cost = fix
-            .residuals_m
-            .iter()
-            .map(|(_, residual)| residual.powi(2))
-            .sum::<f64>();
-        let center = offset;
-        for step in [-2, -1, 1, 2] {
-            let trial = center + f64::from(step) * spacing;
-            let observations: Vec<_> = ephemerides
-                .iter()
-                .zip(&peaks)
-                .zip(fractions.iter().zip(&ints))
-                .map(|((&ephemeris, peak), (&phase, &integer))| Observation {
-                    ephemeris,
-                    sv_tow_seconds: (integer as f64 + phase) / 1000.0 + trial,
-                    doppler_hz: None,
-                    cn0_db_hz: 33.0 + 10.0 * peak.peak_to_mean.log10(),
-                })
-                .collect();
-            if let Ok(solution) = solve_position(&observations, navigation.ionosphere, true) {
-                let cost = solution
-                    .residuals_m
-                    .iter()
-                    .map(|(_, residual)| residual.powi(2))
-                    .sum::<f64>();
-                if cost < best_cost {
-                    best_cost = cost;
-                    offset = trial;
-                    fix = solution;
-                }
-            }
-        }
-    }
+    let (_, fix) = best.ok_or(SnapshotError::NoConsistentFix)?;
     Ok(SnapshotFix {
         fix,
         coarse_ecef_m: coarse,
         peaks,
     })
 }
-
 fn doppler_position(peaks: &[AcquisitionPeak], states: &[SatelliteState]) -> Option<[f64; 3]> {
     const SCALE: f64 = 100_000.0;
     let center = states.iter().fold([0.0; 3], |mut total, state| {
@@ -243,46 +319,4 @@ fn doppler_position(peaks: &[AcquisitionPeak], states: &[SatelliteState]) -> Opt
         }
     }
     (norm(position) > 6_000_000.0 && norm(position) < 6_800_000.0).then_some(position)
-}
-
-fn refine_doppler(samples: &[Sample], rate: f64, peak: AcquisitionPeak, periods: usize) -> f64 {
-    if periods < 2 {
-        return peak.doppler_hz;
-    }
-    let code = ca_code(peak.prn).unwrap();
-    let blocks = periods * 2;
-    let mut prompts = vec![[0.0, 0.0]; blocks];
-    for (index, &[i, q]) in samples.iter().enumerate() {
-        let seconds = index as f64 / rate;
-        let period = (seconds * 2000.0) as usize;
-        if period >= blocks {
-            break;
-        }
-        let phase =
-            (seconds * 1_023_000.0 - peak.code_delay_chips).rem_euclid(CA_CODE_LENGTH as f64);
-        let chip = f64::from(code[phase as usize % CA_CODE_LENGTH]);
-        let (sin, cos) = (-TAU * peak.doppler_hz * seconds).sin_cos();
-        let (i, q) = (f64::from(i), f64::from(q));
-        prompts[period][0] += chip * (i * cos - q * sin);
-        prompts[period][1] += chip * (q * cos + i * sin);
-    }
-    let mut residual: f64 = 0.0;
-    for lag in [1, 2, 4, 8].into_iter().filter(|&lag| blocks >= 2 * lag) {
-        let mut difference = [0.0, 0.0];
-        for (&[a, b], &[c, d]) in prompts.iter().zip(&prompts[lag..]) {
-            let dot = a * c + b * d;
-            let cross = a * d - b * c;
-            difference[0] += dot * dot - cross * cross;
-            difference[1] += 2.0 * dot * cross;
-        }
-        let interval = lag as f64 * 0.0005;
-        let period = 0.5 / interval;
-        let measured = difference[1].atan2(difference[0]) / (2.0 * TAU * interval);
-        residual = measured + ((residual - measured) / period).round() * period;
-    }
-    if residual.abs() < 490.0 {
-        peak.doppler_hz + residual
-    } else {
-        peak.doppler_hz
-    }
 }

@@ -1,6 +1,7 @@
 //! File-independent GPS receiver components.
 
 mod acquisition;
+mod burst;
 mod ca_code;
 mod ephemeris;
 mod fft;
@@ -23,6 +24,7 @@ pub use acquisition::{
     AcquisitionConfig, AcquisitionError, AcquisitionPeak, AcquisitionResult, AcquisitionSurface,
     acquire, detection_threshold, prepare_acquisition_grid,
 };
+pub use burst::{BurstFix, BurstReceiver, ClockCadence, ClockReport};
 pub use ephemeris::{Almanac, EphemerisDecoder, decode_almanac, decode_ionosphere};
 pub use integrity::{IntegrityEpoch, IntegrityMonitor, IntegrityScores, checked_position};
 pub use lnav::{

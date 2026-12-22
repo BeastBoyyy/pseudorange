@@ -26,7 +26,7 @@ pub struct Geodetic {
     pub height_m: f64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Fix {
     pub ecef_m: [f64; 3],
     pub geodetic: Geodetic,

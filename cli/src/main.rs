@@ -12,8 +12,10 @@ use std::io::{Error as IoError, ErrorKind, Read};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: pseudorange <inspect|acquire|track|decode|solve|snapshot|monitor> <capture> --format <format> --sample-rate <Hz> [--if-hz <Hz>]
+Usage: pseudorange <inspect|acquire|track|decode|solve|snapshot|bursts|monitor> <capture> --format <format> --sample-rate <Hz> [--if-hz <Hz>]
 Solve options: --nav <RINEX> --gps-week <week> [--tropo on|off]
+Burst options: --interval-ms <spacing, default 1000> [--tropo on|off] plus snapshot options
+Bursts default to 8 ms, a 250 Hz search step, and CSV output with separate probe byte counts.
 Snapshot options: --nav <RINEX> --gps-tow <approximate-seconds> [--gps-week <week>]
 Acquisition options: [--backend cpu|gpu] --periods <ms> --max-doppler <Hz> --doppler-step <Hz>
 Formats: iq-i8, iq-i16, iq-f32, real-i8, real-i16, real-f32
@@ -35,6 +37,7 @@ enum Command {
     Decode,
     Solve,
     Snapshot,
+    Bursts,
     Monitor,
 }
 
@@ -50,11 +53,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("track") => Command::Track,
         Some("decode") => Command::Decode,
         Some("solve") => Command::Solve,
+        Some("bursts") => Command::Bursts,
         Some("snapshot") => Command::Snapshot,
         Some("monitor") => Command::Monitor,
         _ => {
             return Err(invalid(
-                "expected inspect, acquire, track, decode, solve, snapshot or monitor",
+                "expected inspect, acquire, track, decode, solve, snapshot, bursts or monitor",
             )
             .into());
         }
@@ -69,12 +73,17 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut rate: Option<f64> = None;
     let mut if_hz = 0.0;
     let mut search = AcquisitionConfig::default();
+    if command == Command::Bursts {
+        search.periods = 8;
+        search.doppler_step_hz = 250;
+    }
     let mut seen = HashSet::new();
     let mut nav = None;
     let mut gps_week = None;
     let mut gps_tow = None;
     let mut gpu = false;
     let mut tropo = true;
+    let mut interval_ms = 1000;
     while let Some(flag) = args.next() {
         let name = flag
             .into_string()
@@ -108,7 +117,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "--nav"
                 if matches!(
                     command,
-                    Command::Solve | Command::Snapshot | Command::Monitor
+                    Command::Solve | Command::Snapshot | Command::Bursts | Command::Monitor
                 ) =>
             {
                 nav = Some(RinexNav::parse(&std::fs::read_to_string(value)?)?)
@@ -116,13 +125,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             "--gps-week"
                 if matches!(
                     command,
-                    Command::Solve | Command::Snapshot | Command::Monitor
+                    Command::Solve | Command::Snapshot | Command::Bursts | Command::Monitor
                 ) =>
             {
                 gps_week = Some(value.parse::<i32>()?)
             }
-            "--gps-tow" if command == Command::Snapshot => gps_tow = Some(value.parse::<f64>()?),
-            "--tropo" if command == Command::Solve => {
+            "--gps-tow" if matches!(command, Command::Snapshot | Command::Bursts) => {
+                gps_tow = Some(value.parse::<f64>()?)
+            }
+            "--interval-ms" if command == Command::Bursts => interval_ms = value.parse()?,
+            "--tropo" if matches!(command, Command::Solve | Command::Bursts) => {
                 tropo = match value.as_str() {
                     "on" => true,
                     "off" => false,
@@ -152,6 +164,14 @@ fn run() -> Result<(), Box<dyn Error>> {
             search_capture(&bytes, decoder, rate, search, gpu)
         }
         Command::Inspect => inspect(file, decoder, rate),
+        Command::Bursts => {
+            let nav = nav.ok_or_else(|| invalid("bursts requires --nav"))?;
+            let tow = gps_tow.ok_or_else(|| invalid("bursts requires --gps-tow"))?;
+            let week = gps_week.unwrap_or(nav.records[0].week);
+            let receiver =
+                pseudorange_core::BurstReceiver::new(rate, nav, week, tow, search, tropo)?;
+            bursts(file, format, rate, if_hz, search, interval_ms, receiver)
+        }
         Command::Snapshot => {
             let nav = nav.ok_or_else(|| invalid("snapshot requires --nav"))?;
             let tow = gps_tow.ok_or_else(|| invalid("snapshot requires --gps-tow"))?;
@@ -379,4 +399,104 @@ fn print_fix(week: i32, fix: pseudorange_core::Fix) {
     for (prn, residual) in fix.residuals_m {
         println!("PRN {prn:02} residual {residual:+.3} m");
     }
+}
+
+fn bursts(
+    mut file: File,
+    format: SampleFormat,
+    rate: f64,
+    if_hz: f64,
+    search: AcquisitionConfig,
+    interval_ms: u32,
+    mut rx: pseudorange_core::BurstReceiver,
+) -> Result<(), Box<dyn Error>> {
+    use std::io::{Seek, SeekFrom};
+    use std::time::Instant;
+    let width = format.frame_bytes() as u64;
+    let total = file.metadata()?.len();
+    let frames = search.required_samples(rate)? as u64;
+    if !total.is_multiple_of(width) || total / width < frames {
+        return Err(invalid("incomplete burst capture").into());
+    }
+    if interval_ms as f64 * rate / 1000.0 < frames as f64 {
+        return Err(invalid("burst interval must span a full window").into());
+    }
+    let mut bytes = vec![0; (frames * width) as usize];
+    let mut samples = Vec::with_capacity(frames as usize);
+    let mut count = 0;
+    let mut clock_status = "free";
+    println!(
+        "sample,bytes_read,elapsed_ms,mode,week,tow,satellites,x_m,y_m,z_m,raw_x_m,raw_y_m,raw_z_m,free_x_m,free_y_m,free_z_m,clock_bytes,clock_status,shift_ms,score,margin"
+    );
+    for index in 0u64.. {
+        let sample = (index as f64 * f64::from(interval_ms) * rate / 1000.0).round() as u64;
+        if sample > total / width - frames {
+            break;
+        }
+        let start = Instant::now();
+        file.seek(SeekFrom::Start(sample * width))?;
+        file.read_exact(&mut bytes)?;
+        samples.clear();
+        let mut decoder = RawDecoder::new(format, rate, if_hz)?;
+        decoder.push(&bytes, &mut samples)?;
+        decoder.finish()?;
+        let mut result = rx.push(sample, &samples);
+        let mut clock_bytes = 0;
+        let mut details = ",,".to_string();
+        if count == 0
+            && let Ok(first) = result.as_mut()
+            && let Some((offsets, len)) = rx.clock_plan(total / width)
+        {
+            let stride = len * width as usize;
+            clock_bytes = offsets.len() * stride;
+            let mut probes = vec![0; clock_bytes];
+            for (start, pulse) in offsets.iter().zip(probes.chunks_exact_mut(stride)) {
+                file.seek(SeekFrom::Start(*start * width))?;
+                file.read_exact(pulse)?;
+            }
+            if let Some(report) = rx.calibrate(first, total / width, &probes, format, if_hz) {
+                clock_status = if report.accepted {
+                    "anchored"
+                } else {
+                    "rejected"
+                };
+                details = format!(
+                    "{},{:.5},{:.5}",
+                    report.shift_ms, report.score, report.margin
+                );
+            }
+        }
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        print!("{sample},{},{ms:.4},", bytes.len());
+        match result {
+            Ok(solution) => {
+                let mode = if solution.acquired {
+                    "search"
+                } else {
+                    "bridge"
+                };
+                let [x, y, z] = solution.fix.ecef_m;
+                let [u, v, w] = solution.free_time_ecef_m;
+                let raw = solution.unsmoothed_ecef_m.map_or_else(
+                    || ",,".to_string(),
+                    |[a, b, c]| format!("{a:.5},{b:.5},{c:.5}"),
+                );
+                println!(
+                    "{mode},{},{:.9},{},{x:.5},{y:.5},{z:.5},{raw},{u:.5},{v:.5},{w:.5},{clock_bytes},{clock_status},{details}",
+                    solution.gps_week,
+                    solution.fix.gps_tow_seconds,
+                    solution.fix.residuals_m.len()
+                );
+                count += 1;
+            }
+            Err(error) => {
+                eprintln!("sample {sample}: {error}");
+                println!("missing,,,,,,,,,,,,,{clock_bytes},{clock_status},{details}");
+            }
+        }
+    }
+    if count == 0 {
+        return Err(invalid("no burst produced a fix").into());
+    }
+    Ok(())
 }

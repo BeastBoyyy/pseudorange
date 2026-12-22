@@ -3,7 +3,9 @@
 [![CI](https://github.com/BeastBoyyy/pseudorange/actions/workflows/ci.yml/badge.svg)](https://github.com/BeastBoyyy/pseudorange/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Pseudorange is a GPS L1 C/A software receiver that recovers position, velocity, and time from raw IQ or real IF captures.
+**Pseudorange** turns raw GPS L1 C/A recordings into position, velocity and time. Run the Rust CLI or open the WebAssembly receiver in a browser. All sample processing stays on your machine.
+
+[Download v0.2.0](https://github.com/BeastBoyyy/pseudorange/releases/tag/v0.2.0) · [Windows CLI](https://github.com/BeastBoyyy/pseudorange/releases/download/v0.2.0/pseudorange-windows-x64.zip) · [Web app](https://github.com/BeastBoyyy/pseudorange/releases/download/v0.2.0/pseudorange-web.zip) · [Sample IQ and RINEX](https://github.com/BeastBoyyy/pseudorange/releases/download/v0.2.0/sample-gps-l1-2022-03-27.zip) · [Timing study](docs/sparse-timing.md)
 
 The satellites arrive below the noise floor. The receiver searches code phase and Doppler, tracks the recovered signals through navigation bit transitions, checks transmitted parity, and solves position from satellite orbit and timing information. The CLI and browser run the same Rust receiver, with optional GPU acquisition in native and browser builds.
 
@@ -13,20 +15,43 @@ The satellites arrive below the noise floor. The receiver searches code phase an
 
 The new **Sparse · 1 Hz** mode recovered 15 positions from a 15-second GPS recording while reading **2.24 MB of 240 MB** of IQ. Median 3D error was **5.88 m** against the published antenna reference. This is a 107.14× reduction in IQ bytes requested by the application. It requires RINEX, approximate time and random access to a continuous recording. It can read ahead.
 
-The receiver takes 8 ms per second and 80 additional quarter-millisecond probes around one predicted navigation preamble. In a paired experiment, a small change in probe spacing removed tied timing scores across the tested windows. The plotted errors include the effects of both Doppler smoothing and clock correction. [Study, controls and limitations](docs/sparse-timing.md)
+The receiver takes 8 ms per second and 80 additional quarter-millisecond probes around one predicted navigation preamble. **Spacing those probes 4.9 ms apart resolved 78 of 80 timing trials.** At 5.0 ms, the probes repeatedly landed at the same phases of the 20 ms navigation symbol. Sixteen trials produced tied scores, leaving 62 usable corrections. Both schedules rejected the same two other trials. The receiver declines ties and shows the full score curve.
+
+This finding comes from repeated starts in one recorded and four simulated files. The two schedules used the same number of IQ samples. [Study, controls and limitations](docs/sparse-timing.md) · [Trial data](bench/results/clock-trials.csv)
 
 ![Measured sparse fixes and timing ambiguities](bench/results/burst-study.png)
 
-## Quickstart on Windows
+## Try the release on Windows
 
-Install Rust with rustup, Node.js 24, and Git. The capture and ephemeris download anonymously. From a PowerShell 7 prompt run these commands in a clone of the repository.
+Download the Windows CLI and sample archives above. Extract both into the same folder. In PowerShell 7, run the following from that folder.
+
+~~~powershell
+$iq = Get-Item ./*.sigmf-data
+$nav = Get-Item ./*.rnx
+./pseudorange.exe bursts $iq.FullName --nav $nav.FullName --format iq-i16 --sample-rate 4000000 --gps-week 2203 --gps-tow 41542.2 > trajectory.csv
+Import-Csv trajectory.csv | Format-Table sample,mode,tow,satellites,x_m,y_m,z_m,clock_status
+~~~
+
+For the browser, extract the Web app archive and serve its dist directory over localhost. With Python installed, run the following from the extraction folder and open [the local receiver](http://127.0.0.1:4173/).
+
+~~~powershell
+python -m http.server 4173 --bind 127.0.0.1 --directory dist
+~~~
+
+Choose **Sparse · 1 Hz**, the sample and RINEX files, IQ int16 at 4,000,000 Hz, GPS week 2203 and start GPS TOW 41542.2. Choose **Process capture** and then **Save CSV**. For the full navigation pipeline, select **Continuous**.
+
+## Build from source on Windows
+
+Install Rust with rustup, Node.js 24, and Git. The capture and ephemeris download anonymously. Run the following from PowerShell 7.
 
 ```powershell
+git clone https://github.com/BeastBoyyy/pseudorange.git
+Set-Location pseudorange
 cargo test --locked --workspace
 ./bench/real-fix.ps1
 ```
 
-The second command downloads the recorded GPS L1 file and the matching broadcast ephemerides, runs the CLI, and compares the final fix with the published antenna position. The fixture can be reused in the browser.
+The benchmark downloads the recorded GPS L1 file and the matching broadcast ephemerides, runs the CLI, and compares the final fix with the published antenna position. The fixture can be reused in the browser.
 
 ```powershell
 ./build-web.ps1
@@ -87,6 +112,8 @@ Measurements below use an Intel Core i5-13450HX and NVIDIA GeForce RTX 4050 Lapt
 | Native acquisition | 2,177 ms CPU, 840 ms GPU median |
 | Browser acquisition | 2,729 ms WASM CPU, 275 ms WebGPU median |
 | Noise-only acquisition | 0/32 test files declared a detection |
+
+The 107.14× factor describes IQ bytes read. For elapsed time, the packaged CLI processed the real file in median times of **1.74 s sparse and 5.79 s continuous** in [one run](bench/results/replay-speed-first.csv) and **3.46 s sparse and 10.33 s continuous** in [a repeat](bench/results/replay-speed.csv). Each median uses three process launches on the laptop above. The modes produce different outputs. Continuous playback includes parity decoding and velocity. [Reproduce the comparison](bench/replay-speed.ps1)
 
 ![Snapshot error versus capture length](bench/results/snapshot.png)
 

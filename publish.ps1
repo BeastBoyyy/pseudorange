@@ -1,6 +1,7 @@
 param(
     [string]$Tag = 'v0.2.0',
     [switch]$PushOnly,
+    [switch]$Public,
     [switch]$PrepareOnly
 )
 
@@ -73,7 +74,9 @@ try {
     }
     $visibility = gh repo view $repo --json visibility --jq '.visibility'
     Assert-Native 'Repository visibility check'
-    if ($visibility -ne 'PRIVATE') { throw 'Refusing to publish to a public repository' }
+    # Publication never changes visibility. A public destination must be explicit.
+    $expected = if ($Public) { 'PUBLIC' } else { 'PRIVATE' }
+    if ($visibility -ne $expected) { throw "Expected a $expected repository, got $visibility" }
     $origin = (git remote get-url origin).Trim()
     Assert-Native 'Git remote lookup'
     if ($origin -notin @("https://github.com/$repo", "https://github.com/$repo.git", "git@github.com:${repo}.git")) {
@@ -104,7 +107,7 @@ try {
     }
     if ($current.isDraft) {
         gh release edit $Tag --repo $repo --draft=false
-        Assert-Native 'Private release publication'
+        Assert-Native 'Release publication'
     }
     gh release view $Tag --repo $repo --json url,isDraft,assets --jq '{url,isDraft,assets:[.assets[].name]}'
     Assert-Native 'Release verification'

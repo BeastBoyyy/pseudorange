@@ -1,0 +1,5 @@
+sample_rate_hz,channels,signal_seconds,median_elapsed_seconds,realtime_factor,tracked_epochs,locked_epochs,cpu,logical_processor_mask
+4000000,8,1.000,0.428328,2.334662,7992,7200,"13th Gen Intel(R) Core(TM) i5-13450HX",1
+4000000,12,1.000,0.683457,1.463149,11988,10800,"13th Gen Intel(R) Core(TM) i5-13450HX",1
+8000000,8,1.000,0.877059,1.140174,7992,7200,"13th Gen Intel(R) Core(TM) i5-13450HX",1
+8000000,12,1.000,1.345345,0.743304,11988,10800,"13th Gen Intel(R) Core(TM) i5-13450HX",1

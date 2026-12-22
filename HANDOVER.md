@@ -154,3 +154,7 @@ The [private v0.1.0 release](https://github.com/BeastBoyyy/pseudorange/releases/
 | README, report, prior art, and dataset terms | `README.md`, `docs/technical-report.md`, `docs/prior-art.md`, and `THIRD_PARTY.md` |
 
 The final release was checked against the actual app and capture, including a native release archive extraction, executable smoke test and web and sample archive inventories. Remaining evaluation limits are listed in the technical report.
+
+## Post-release review • tracking
+
+Re-ran ./bench/tracking-speed.ps1 on 8f76024 (tracking-speed-v010.csv), then on the half-chip replica table (tracking-speed.csv). The 8 Msps, 12-channel median rose from 0.743× to 1.994× on logical processor mask 1, with identical tracked and locked counts. The table costs 49,104 bytes per channel. Verified all 32 replicas and boundaries via cargo test -p pseudorange-core --lib, the release tracking test and ./bench/real-fix.ps1 (5.818 m again). The clean-build CSV above remains historical v0.1.0 evidence.

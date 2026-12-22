@@ -1,13 +1,24 @@
 //! Streaming code and carrier tracking for one acquired GPS L1 C/A PRN.
 
-use crate::{AcquisitionPeak, CA_CODE_LENGTH, CaCode, Sample, ca_code};
+use crate::{AcquisitionPeak, CA_CODE_LENGTH, Sample, ca_code};
 use std::f64::consts::TAU;
 use std::fmt;
 
 const CHIP_RATE: f64 = 1_023_000.0;
 
 const PERIOD_S: f64 = 0.001;
-const HALF_CHIP: f64 = 0.5;
+const HALF_CHIPS: usize = 2 * CA_CODE_LENGTH;
+
+// A half-chip index uniquely selects all three replicas, including the
+// early and late taps across the period boundary.
+fn replicas(code: &crate::CaCode) -> Box<[[f64; 3]]> {
+    (0..HALF_CHIPS)
+        .map(|i| {
+            [(i + 1) % HALF_CHIPS, i, (i + HALF_CHIPS - 1) % HALF_CHIPS]
+                .map(|tap| f64::from(code[tap / 2]))
+        })
+        .collect()
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct TrackingEpoch {
@@ -36,7 +47,7 @@ impl std::error::Error for InvalidTrackingSeed {}
 
 pub struct TrackingChannel {
     prn: u8,
-    code: CaCode,
+    replicas: Box<[[f64; 3]]>,
     rate: f64,
     seen_samples: u64,
     epoch_samples: u32,
@@ -72,11 +83,11 @@ impl TrackingChannel {
         let length = CA_CODE_LENGTH as f64;
         // Acquisition backends use different floating-point FFT implementations.
         // Set the NCO on the same subchip lattice before its first sample.
-        let delay = (peak.code_delay_chips * 1024.0).round() / 1024.0;
+        let delay = (peak.code_delay_chips.rem_euclid(length) * 1024.0).round() / 1024.0;
         let code_phase = (-delay).rem_euclid(length) % length;
         Ok(Self {
             prn: peak.prn,
-            code,
+            replicas: replicas(&code),
             rate: sample_rate,
             seen_samples: 0,
             epoch_samples: 0,
@@ -104,15 +115,8 @@ impl TrackingChannel {
         let length = CA_CODE_LENGTH as f64;
         for &[i, q] in samples {
             let [i, q] = complex_product([f64::from(i), f64::from(q)], self.oscillator);
-            let prompt = self.code_phase as usize;
-            let early = (self.code_phase + HALF_CHIP) as usize % CA_CODE_LENGTH;
-            let late = if self.code_phase < HALF_CHIP {
-                CA_CODE_LENGTH - 1
-            } else {
-                (self.code_phase - HALF_CHIP) as usize
-            };
-            for (accumulator, chip) in self.correlators.iter_mut().zip([early, prompt, late]) {
-                let chip = f64::from(self.code[chip]);
+            let taps = self.replicas[(self.code_phase * 2.0) as usize];
+            for (accumulator, chip) in self.correlators.iter_mut().zip(taps) {
                 accumulator[0] += i * chip;
                 accumulator[1] += q * chip;
             }
@@ -217,4 +221,26 @@ fn complex_product([ar, ai]: [f64; 2], [br, bi]: [f64; 2]) -> [f64; 2] {
 
 fn aiding_rate(doppler_hz: f64) -> f64 {
     CHIP_RATE * (1.0 + doppler_hz / crate::GPS_L1_HZ)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replica_table_matches_three_circular_taps() {
+        for prn in 1..=32 {
+            let code = ca_code(prn).unwrap();
+            let table = replicas(&code);
+            for i in 0..HALF_CHIPS {
+                for part in [0.0, 0.125, 0.499999] {
+                    let phase = i as f64 / 2.0 + part;
+                    let expected = [0.5, 0.0, -0.5].map(|offset| {
+                        f64::from(code[(phase + offset).rem_euclid(CA_CODE_LENGTH as f64) as usize])
+                    });
+                    assert_eq!(table[(2.0 * phase) as usize], expected);
+                }
+            }
+        }
+    }
 }

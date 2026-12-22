@@ -13,3 +13,14 @@ The December 2026 review covered software GPS receivers, browser-hosted GNSS int
 - The comparison also surfaced a Rust GNSS receiver with published results on some of the same real recordings. [gnss-rcv dataset notes](https://github.com/mx4/gnss-rcv/blob/main/docs/datasets.md)
 
 The original implementation work here brings streaming Rust, WASM and WGSL together for reproducible GPS L1 C/A experiments. The recorded measurements establish the behavior of this implementation. The technical report records this implementation and its measured behavior. Novelty remains unestablished.
+
+## Sparse timing follow-up • December 2026
+
+Searches combined GPS and GNSS with intermittent signal tracking, snapshot multi-epoch positioning, code and Doppler prediction, time ambiguity, navigation bit transitions, known bits, preamble timing, duty cycling, stroboscopic sampling and sparse clock recovery. The search covered paper and patent results. Related work substantially overlaps the ingredients.
+
+- Bellad, Petovello and Lachapelle studied code and Doppler prediction through sleep intervals and position errors in intermittent GNSS tracking. [Tracking and position errors in GNSS receivers with intermittent signal tracking](https://doi.org/10.1002/navi.133)
+- The [mixed-integer snapshot positioning formulation](https://www.cambridge.org/core/journals/journal-of-navigation/article/mixedinteger-leastsquares-formulation-of-the-gnss-snapshot-positioning-problem/2F9861F4BF564868D325642D26792FB4) covers ambiguous code phases, inaccurate receiver time and external orbital data.
+- [US6944540, Time determination in satellite positioning system receivers and methods therefor](https://patents.google.com/patent/US6944540/en) discusses known bit patterns, the preamble with two preceding zeros, and multi-satellite time confirmation. [ESA Navipedia](https://gssc.esa.int/navipedia/index.php/Data_Demodulation_and_Processing) describes synchronization from transitions. [IS-GPS-200N](https://archive.gps.gov/technical/icwg/IS-GPS-200N.pdf) defines the LNAV format.
+- Daniel Estévez independently estimated the [start time of the recorded GPS file](https://destevez.net/2022/03/timing-sdr-recordings-with-gps/) and published the antenna coordinates. The timestamp is a comparison against another estimate from the same signal.
+
+The [paired experiment](sparse-timing.md) asks a narrower question about the spacing of short reads in this implementation. We did not locate that exact comparison in the reviewed results. Search coverage is incomplete and cannot establish priority. This remains an engineering report and reproducible finding.

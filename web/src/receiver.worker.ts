@@ -1,4 +1,4 @@
-import init, { BrowserReceiver, acquisition_bytes, browser_threshold, ca_chips, prepare_gpu_grid } from '../pkg/pseudorange_wasm.js';
+import init, { BrowserBursts, BrowserReceiver, acquisition_bytes, browser_threshold, ca_chips, prepare_gpu_grid } from '../pkg/pseudorange_wasm.js';
 import { gpuAcquisition } from './gpu';
 import type { Fix, ReceiverMessage, Setup } from './protocol';
 
@@ -16,6 +16,7 @@ async function process(setup: Setup) {
   send({ type: 'status', message: 'Starting receiver' });
   await init();
   const nav = setup.nav ? await setup.nav.text() : '';
+  if (setup.startTow !== undefined) return sparse(setup, nav, setup.startTow);
   const receiver = new BrowserReceiver(
     setup.format, setup.rate, setup.ifHz, setup.week, nav, setup.surfacePrn,
   );
@@ -62,7 +63,7 @@ async function process(setup: Setup) {
   }
 }
 
-function readFix(receiver: BrowserReceiver): Fix | null {
+function readFix(receiver: BrowserReceiver | BrowserBursts): Fix | null {
   try {
     const solution = receiver.fix();
     try {
@@ -77,4 +78,39 @@ function readFix(receiver: BrowserReceiver): Fix | null {
   } catch {
     return null;
   }
+}
+
+async function sparse(setup: Setup, nav: string, tow: number) {
+  const rx = new BrowserBursts(setup.format, setup.rate, setup.ifHz, setup.week, tow, nav, setup.file.size);
+  try {
+    const length = rx.window_bytes();
+    if (setup.file.size < length) throw new Error('Capture needs at least 8 ms');
+    const windows = 1 + Math.floor((setup.file.size - length) / rx.offset_bytes(1));
+    let bytes = 0;
+    const read = async (offset: number, width: number) => {
+      const raw = new Uint8Array(await setup.file.slice(offset, offset + width).arrayBuffer());
+      bytes += raw.byteLength;
+      return raw;
+    };
+    let latest: Fix | null = null;
+    let calibration: number[] = [];
+    send({type: 'status', message: 'Searching the first 8 ms'});
+    for (let second = 0; second < windows; second++) {
+      const ready = rx.push(second, await read(rx.offset_bytes(second), length));
+      if (ready && !latest) {
+        const [width, ...starts] = rx.clock_plan();
+        if (starts.length) {
+          send({type: 'status', message: 'Checking navigation timing'});
+          const pieces = new Uint8Array(width * starts.length);
+          for (const [i,offset] of starts.entries()) pieces.set(await read(offset,width), i * width);
+          calibration = Array.from(rx.calibrate(pieces));
+        }
+      }
+      const fix = ready ? readFix(rx) : null;
+      if (fix) latest = fix;
+      send({type: 'burst', point: {second,fix,before: Array.from(rx.unanchored())},
+        bytes, total: setup.file.size, windows, calibration});
+    }
+    send({type:'done', fix:latest});
+  } finally { rx.free(); }
 }

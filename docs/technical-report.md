@@ -14,6 +14,10 @@ At a common capture sample, the navigator interpolates code time from each satel
 
 The snapshot path estimates a coarse position from Doppler and an approximate GPS time, tests code-period integer assignments, and refines the common time using post-fit residuals. It assumes a stationary coarse Doppler model and requires usable broadcast ephemerides. [Snapshot positioning formulation](https://www.cambridge.org/core/journals/journal-of-navigation/article/mixedinteger-leastsquares-formulation-of-the-gnss-snapshot-positioning-problem/2F9861F4BF564868D325642D26792FB4)
 
+The continuous tracker precomputes early, prompt and late code replicas at all 2,046 half-chip indices for each channel. It looks up a triplet per sample while retaining the original carrier and code accumulators. At 8 Msps and 12 channels, throughput increased from 0.743× to 1.994× real time in paired runs on one logical processor. The test checks all PRNs at half-chip boundaries and inside the intervals. [Baseline](../bench/results/tracking-speed-v010.csv) and [updated timings](../bench/results/tracking-speed.csv)
+
+Sparse playback adds sign-aware local correlation across disjoint sample windows, Doppler-smoothed delays and a clock check using discontiguous samples of one predicted navigation preamble. The [timing study](sparse-timing.md) reports the design, ablations, timing ambiguities and rejected matches.
+
 ## Evaluation
 
 The local test machine uses a Core i5-13450HX and an NVIDIA GeForce RTX 4050 Laptop GPU. The raw inputs remain in the build directory. The scripts in `bench/` record commands, scenario parameters and measured results.
@@ -23,11 +27,11 @@ The local test machine uses a Core i5-13450HX and an NVIDIA GeForce RTX 4050 Lap
 | Independent static simulation | 2.362 m median and 6.872 m p95 3D error across 35 fixes, with the troposphere correction disabled to match the generator |
 | In-house moving simulation | 0.0402 m/s median and 0.0465 m/s p95 velocity error across eight fixes |
 | Real IQ | 5.818 m 3D error for the final RINEX-assisted fix against the author's integer-metre antenna reference |
-| One-core tracking | 2.25× real time for eight channels at 4 Msps, median of three timed repetitions |
+| One-core tracking | 5.95× real time for eight channels at 4 Msps, median of three timed repetitions |
 | Native GPU acquisition | 840 ms median including setup and readback, versus 2,177 ms median on CPU |
 | Browser GPU acquisition | 275 ms median, versus 2,729 ms median on CPU/WASM, from three worker launches each |
-| Snapshot on synthesized IQ | A 2 ms window yielded 14.30 m 3D error |
-| Snapshot on recorded IQ | A 12 ms window yielded 11.63 m 3D error. The 2 ms window yielded no fix. |
+| Snapshot on synthesized IQ | A 2 ms window yielded 13.09 m 3D error |
+| Snapshot on recorded IQ | A 12 ms window yielded 12.64 m 3D error. The 2 ms window yielded 44.20 m. |
 
 Static simulation errors measure Euclidean difference from the input receiver ECEF position. Moving truth is the configured initial ECEF position plus elapsed capture time times the configured velocity. The real measurement uses the coordinate triplet published by the recording author. The identical CLI and browser coordinates at printed precision were verified with the same capture, broadcast orbit file and acquisition spacing. [Results](../bench/results), [Antenna reference](https://destevez.net/2022/03/timing-sdr-recordings-with-gps/)
 

@@ -188,38 +188,7 @@ impl BrowserReceiver {
 
     pub fn fix(&self) -> Result<BrowserFix, JsError> {
         let (gps_week, fix) = self.navigator.fix()?;
-        let mut velocity = Vec::new();
-        if let Some(value) = fix.velocity_mps {
-            velocity.extend(value);
-        }
-        Ok(BrowserFix {
-            gps_week,
-            tow_seconds: fix.gps_tow_seconds,
-            latitude_deg: fix.geodetic.latitude_deg,
-            longitude_deg: fix.geodetic.longitude_deg,
-            altitude_m: fix.geodetic.height_m,
-            clock_bias_m: fix.clock_bias_m,
-            ecef: fix.ecef_m,
-            velocity,
-            iterations: fix
-                .iterations
-                .into_iter()
-                .flat_map(|ecef| {
-                    let point = pseudorange_core::ecef_to_geodetic(ecef);
-                    [point.latitude_deg, point.longitude_deg]
-                })
-                .collect(),
-            sky: fix
-                .sky_positions
-                .into_iter()
-                .flat_map(|(prn, azimuth, elevation)| [f64::from(prn), azimuth, elevation])
-                .collect(),
-            residuals: fix
-                .residuals_m
-                .into_iter()
-                .flat_map(|(prn, residual)| [f64::from(prn), residual])
-                .collect(),
-        })
+        Ok(browser_fix(gps_week, fix))
     }
 
     pub fn finish(&self) -> Result<(), JsError> {
@@ -314,4 +283,150 @@ pub fn ca_chips() -> Vec<i32> {
         .flat_map(|prn| ca_code(prn).unwrap())
         .map(i32::from)
         .collect()
+}
+
+fn browser_fix(gps_week: i32, fix: pseudorange_core::Fix) -> BrowserFix {
+    let mut velocity = Vec::new();
+    if let Some(value) = fix.velocity_mps {
+        velocity.extend(value);
+    }
+    BrowserFix {
+        gps_week,
+        tow_seconds: fix.gps_tow_seconds,
+        latitude_deg: fix.geodetic.latitude_deg,
+        longitude_deg: fix.geodetic.longitude_deg,
+        altitude_m: fix.geodetic.height_m,
+        clock_bias_m: fix.clock_bias_m,
+        ecef: fix.ecef_m,
+        velocity,
+        iterations: fix
+            .iterations
+            .into_iter()
+            .flat_map(|ecef| {
+                let point = pseudorange_core::ecef_to_geodetic(ecef);
+                [point.latitude_deg, point.longitude_deg]
+            })
+            .collect(),
+        sky: fix
+            .sky_positions
+            .into_iter()
+            .flat_map(|(prn, azimuth, elevation)| [f64::from(prn), azimuth, elevation])
+            .collect(),
+        residuals: fix
+            .residuals_m
+            .into_iter()
+            .flat_map(|(prn, residual)| [f64::from(prn), residual])
+            .collect(),
+    }
+}
+
+use pseudorange_core::{BurstFix, BurstReceiver};
+
+/// Offline sparse playback. All offsets exposed to the File API are bytes.
+#[wasm_bindgen]
+pub struct BrowserBursts {
+    rx: BurstReceiver,
+    rate: f64,
+    format: SampleFormat,
+    if_hz: f64,
+    total: u64,
+    latest: Option<BurstFix>,
+}
+
+#[wasm_bindgen]
+impl BrowserBursts {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        format: &str,
+        rate: f64,
+        if_hz: f64,
+        week: i32,
+        tow: f64,
+        nav: &str,
+        file_bytes: f64,
+    ) -> Result<Self, JsError> {
+        let format: SampleFormat = format.parse()?;
+        let width = format.frame_bytes() as f64;
+        if !file_bytes.is_finite() || file_bytes < width || file_bytes % width != 0.0 {
+            return Err(JsError::new("Incomplete burst capture"));
+        }
+        RawDecoder::new(format, rate, if_hz)?;
+        let search = AcquisitionConfig {
+            periods: 8,
+            ..browser_search()
+        };
+        let rx = BurstReceiver::new(rate, RinexNav::parse(nav)?, week, tow, search, true)?;
+        Ok(Self {
+            rx,
+            rate,
+            format,
+            if_hz,
+            total: (file_bytes / width) as u64,
+            latest: None,
+        })
+    }
+
+    pub fn window_bytes(&self) -> usize {
+        (self.rate * 8.0 / 1000.0).ceil() as usize * self.format.frame_bytes()
+    }
+
+    pub fn offset_bytes(&self, second: u32) -> f64 {
+        (self.rate * f64::from(second)).round() * self.format.frame_bytes() as f64
+    }
+
+    pub fn push(&mut self, second: u32, raw: &[u8]) -> Result<bool, JsError> {
+        self.latest = None;
+        if raw.len() != self.window_bytes() {
+            return Err(JsError::new("Expected 8 ms of IQ"));
+        }
+        let mut samples = Vec::new();
+        RawDecoder::new(self.format, self.rate, self.if_hz)?.push(raw, &mut samples)?;
+        let offset = (self.rate * f64::from(second)).round() as u64;
+        self.latest = self.rx.push(offset, &samples).ok();
+        Ok(self.latest.is_some())
+    }
+
+    /// Byte count per probe followed by file offsets.
+    pub fn clock_plan(&self) -> Vec<f64> {
+        let Some((starts, len)) = self.rx.clock_plan(self.total) else {
+            return vec![];
+        };
+        let width = self.format.frame_bytes() as f64;
+        std::iter::once(len as f64 * width)
+            .chain(starts.iter().map(|&s| s as f64 * width))
+            .collect()
+    }
+
+    pub fn calibrate(&mut self, raw: &[u8]) -> Vec<f64> {
+        let Some(first) = self.latest.as_mut() else {
+            return vec![];
+        };
+        self.rx
+            .calibrate(first, self.total, raw, self.format, self.if_hz)
+            .map_or_else(Vec::new, |r| {
+                let mut values = vec![
+                    u8::from(r.accepted) as f64,
+                    r.shift_ms as f64,
+                    r.score,
+                    r.margin,
+                ];
+                values.extend(
+                    r.profile
+                        .into_iter()
+                        .flat_map(|(shift, value)| [shift as f64, value]),
+                );
+                values
+            })
+    }
+
+    pub fn fix(&self) -> Result<BrowserFix, JsError> {
+        let sol = self.latest.as_ref().ok_or_else(|| JsError::new("No fix"))?;
+        Ok(browser_fix(sol.gps_week, sol.fix.clone()))
+    }
+
+    pub fn unanchored(&self) -> Vec<f64> {
+        self.latest
+            .as_ref()
+            .map_or_else(Vec::new, |s| s.free_time_ecef_m.to_vec())
+    }
 }

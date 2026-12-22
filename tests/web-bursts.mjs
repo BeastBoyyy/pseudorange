@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import { readFile, mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '../target/browser-test/node_modules/playwright-core/index.mjs';
+
+const path = name => fileURLToPath(new URL('../'+name,import.meta.url));
+const base='target/datasets/gps-l1-2022-03-27/';
+const csv=await readFile(path('bench/results/bursts.csv'),'utf8');
+const [header,...rows]=csv.trim().replaceAll('"','').split(/\r?\n/).map(row=>row.split(','));
+const reference=rows.filter(row=>row[0]==='recorded').map(row=>row.slice(header.indexOf('x_m'),header.indexOf('x_m')+3).map(Number));
+const browser=await chromium.launch({channel:'chromium',headless:true});
+try {
+  const page=await browser.newPage({viewport:{width:1440,height:1050}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(process.env.PSEUDORANGE_PREVIEW??'http://127.0.0.1:4173/');
+  await page.selectOption('#mode','bursts');
+  await page.setInputFiles('#capture',path(base+'GPS-L1-2022-03-27.sigmf-data'));
+  await page.setInputFiles('#rinex',path(base+'BRDC00IGS_R_20220860000_01D_MN.rnx'));
+  await page.fill('#week','2203');
+  await page.fill('#start-tow','41542.2');
+  await page.click('#start');
+  await page.waitForFunction(()=>!document.querySelector('#start').disabled,null,{timeout:60000});
+  assert.deepEqual(errors,[]);
+  assert.equal(await page.innerText('#status'),'Position fix');
+  assert.equal(await page.innerText('#coverage'),'15 / 15 fixes');
+  assert.equal(await page.innerText('#bytes'),'2.240 MB');
+  assert.equal(await page.innerText('#anchor'),'-35 ms');
+  const [download]=await Promise.all([page.waitForEvent('download'),page.click('#csv')]);
+  const result=await readFile(await download.path(),'utf8');
+  const positions=result.trim().split('\n').slice(1).map(row=>row.split(',').slice(6,9).map(Number));
+  assert.equal(positions.length,reference.length);
+  const worst=Math.max(...positions.map((xyz,i)=>Math.hypot(...xyz.map((v,j)=>v-reference[i][j]))));
+  assert.ok(worst<0.01,`Worst CLI discrepancy ${worst} m`);
+  await mkdir(path('target/showcase'),{recursive:true});
+  await page.screenshot({path:path('target/showcase/bursts.png'),fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.selectOption('#mode','continuous');
+  assert.ok(await page.isVisible('#surface'));
+  assert.ok(await page.isHidden('#trajectory'));
+  console.log(`15 browser fixes, 2.240 MB, maximum CLI difference ${worst.toFixed(6)} m`);
+} finally {await browser.close();}

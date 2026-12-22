@@ -218,6 +218,7 @@ export function drawSky(canvas: HTMLCanvasElement, sky: number[]) {
   ctx.fillText('E', x + radius + 8, y + 4);
   ctx.fillText('S', x - 4, y + radius + 16);
   ctx.fillText('W', x - radius - 17, y + 4);
+  const occupied: Point[] = [];
   for (let index = 0; index < sky.length; index += 3) {
     const [prn, az, el] = sky.slice(index, index + 3);
     if (el < 0) continue;
@@ -229,6 +230,9 @@ export function drawSky(canvas: HTMLCanvasElement, sky: number[]) {
     ctx.fillStyle = cyan;
     ctx.arc(px, py, 4, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillText(String(prn).padStart(2, '0'), px + 8, py + 4);
+    const candidates: Point[] = [[px+8,py+4],[px-24,py+4],[px-8,py-9],[px-8,py+20]];
+    const label = candidates.find(([a,b])=>occupied.every(([u,v])=>Math.abs(a-u)>18 || Math.abs(b-v)>14)) ?? candidates[0];
+    occupied.push(label);
+    ctx.fillText(String(prn).padStart(2, '0'), ...label);
   }
 }

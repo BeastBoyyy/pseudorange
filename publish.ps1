@@ -1,5 +1,5 @@
 param(
-    [string]$Tag = 'v0.1.0',
+    [string]$Tag = 'v0.2.0',
     [switch]$PushOnly,
     [switch]$PrepareOnly
 )
@@ -30,12 +30,12 @@ function New-ReleaseArchives {
         }
     }
     $dependencies | Select-Object name,version,license,repository | Export-Csv -LiteralPath (Join-Path $notice.FullName 'rust-registry.csv')
-    $docs = @((Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD_PARTY.md'), (Join-Path $root 'docs/technical-report.md'))
+    $docs = @((Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD_PARTY.md'), (Join-Path $root 'docs/technical-report.md'), (Join-Path $root 'docs/sparse-timing.md'))
 
     $cliInputs = @((Join-Path $root 'target/release/pseudorange.exe'), (Join-Path $root 'target/release/pseudorange-sim.exe'), $notice.FullName) + $docs
     Compress-Archive -LiteralPath $cliInputs -DestinationPath (Join-Path $distribution.FullName 'pseudorange-windows-x64.zip') -Force
 
-    if (-not (Test-Path -LiteralPath 'web/dist/index.html')) { & (Join-Path $root 'build-web.ps1') }
+    & (Join-Path $root 'build-web.ps1') | Out-Host
     $webLicense = Join-Path $staging.FullName 'Vite-LICENSE.md'
     Copy-Item -LiteralPath 'web/node_modules/vite/LICENSE.md' -Destination $webLicense
     Compress-Archive -LiteralPath (@((Join-Path $root 'web/dist'), $notice.FullName, $webLicense) + $docs) -DestinationPath (Join-Path $distribution.FullName 'pseudorange-web.zip') -Force
@@ -89,7 +89,7 @@ try {
     if ($assets.Count -ne 5) { throw 'Release packaging produced an incomplete asset set' }
     $release = gh release view $Tag --repo $repo --json isDraft,assets 2>$null
     if ($LASTEXITCODE) {
-        gh release create $Tag --repo $repo --target main --draft --title "Pseudorange $Tag" --notes "Windows CLI and simulator, web receiver, verified sample files, and a capture of the browser pipeline. See the README and technical report for measured results and limits."
+        gh release create $Tag --repo $repo --target main --draft --title "Pseudorange $Tag" --notes "Sparse GPS replay in Rust and WASM, trajectory export, and faster continuous tracking. Includes Windows executables, the web app, sample IQ with ephemerides and the continuous receiver demo. See docs/sparse-timing.md for the paired timing study and limitations."
         Assert-Native 'Draft release creation'
         $release = gh release view $Tag --repo $repo --json isDraft,assets
         Assert-Native 'Draft release lookup'

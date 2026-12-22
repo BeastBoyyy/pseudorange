@@ -9,6 +9,14 @@ The satellites arrive below the noise floor. The receiver searches code phase an
 
 ![Real recording through acquisition, tracking, navigation and position](docs/media/receiver.gif)
 
+## Sparse replay
+
+The new **Sparse · 1 Hz** mode recovered 15 positions from a 15-second GPS recording while reading **2.24 MB of 240 MB** of IQ. Median 3D error was **5.88 m** against the published antenna reference. This is a 107.14× reduction in IQ bytes requested by the application. It requires RINEX, approximate time and random access to a continuous recording. It can read ahead.
+
+The receiver takes 8 ms per second and 80 additional quarter-millisecond probes around one predicted navigation preamble. In a paired experiment, a small change in probe spacing removed tied timing scores across the tested windows. The plotted errors include the effects of both Doppler smoothing and clock correction. [Study, controls and limitations](docs/sparse-timing.md)
+
+![Measured sparse fixes and timing ambiguities](bench/results/burst-study.png)
+
 ## Quickstart on Windows
 
 Install Rust with rustup, Node.js 24, and Git. The capture and ephemeris download anonymously. From a PowerShell 7 prompt run these commands in a clone of the repository.
@@ -27,6 +35,16 @@ npm run preview
 ```
 
 Open `http://127.0.0.1:4173`. Drop `target/datasets/gps-l1-2022-03-27/GPS-L1-2022-03-27.sigmf-data`, choose the `.rnx` file from the same directory, use IQ int16 at 4,000,000 Hz with GPS week 2203, and process the capture.
+
+For a sparse trajectory, select **Sparse · 1 Hz**, supply the same two files, set week 2203 and start GPS TOW 41542.2, then process and choose **Save CSV**. Toggle the amber trace to compare the position before clock correction. The CLI equivalent follows.
+
+~~~powershell
+$iq = Get-Item target/datasets/gps-l1-2022-03-27/*.sigmf-data
+$nav = Get-Item target/datasets/gps-l1-2022-03-27/*.rnx
+cargo run --release --locked -p pseudorange -- bursts $iq.FullName --nav $nav.FullName --format iq-i16 --sample-rate 4000000 --gps-week 2203 --gps-tow 41542.2 --periods 8 --doppler-step 250 --interval-ms 1000 > trajectory.csv
+~~~
+
+![Sparse receiver with real trajectory, sample counts and timing score](docs/media/bursts.png)
 
 For a small synthetic acquisition example, create a fresh output file and inspect its peaks.
 
@@ -64,8 +82,8 @@ Measurements below use an Intel Core i5-13450HX and NVIDIA GeForce RTX 4050 Lapt
 | Real capture final ECEF error | 5.818 m |
 | Independent static simulation 3D error | 2.362 m median, 6.872 m p95 |
 | Simulated moving receiver velocity error | 0.0402 m/s median, 0.0465 m/s p95 |
-| 4 Msps tracking on one logical processor | 2.25× at 8 channels, 1.56× at 12 channels |
-| 8 Msps tracking on one logical processor | 1.24× at 8 channels, 0.82× at 12 channels |
+| 4 Msps tracking on one logical processor | 5.95× at 8 channels, 3.95× at 12 channels |
+| 8 Msps tracking on one logical processor | 2.81× at 8 channels, 1.99× at 12 channels |
 | Native acquisition | 2,177 ms CPU, 840 ms GPU median |
 | Browser acquisition | 2,729 ms WASM CPU, 275 ms WebGPU median |
 | Noise-only acquisition | 0/32 test files declared a detection |
@@ -79,8 +97,8 @@ The feature-level integrity evaluation includes clock discontinuity, range and D
 ## Limits
 
 - GPS L1 C/A PRNs 1–32 and headerless captures are supported. Receiver timing, sample format, IF, and sample rate must match the file.
-- Short captures can need a navigation file. The conditioned snapshot evaluation produced no fix for the 2 ms real window and a fix for the 2 ms synthetic window.
-- The benchmarks cover a single real antenna position and a single synthetic motion trajectory. At 8 Msps, the tested 12-channel tracking configuration runs below real time.
+- Short captures can need a navigation file. The first 2 ms produced 44.20 m error on recorded IQ and 13.09 m on synthetic motion. Some longer single snapshots regressed slightly from v0.1.0. [Paired table](docs/sparse-timing.md#single-snapshots)
+- Sparse validation covers one real antenna and short synthetic captures. Starting later can worsen the result. The timing check declined two real starts, and their fallback errors exceeded 100 m. Timing results do not establish positioning accuracy at other sites.
 - Integrity scores flag inconsistent observations. A clean score provides no assurance of signal authenticity.
 - WebGPU requires an adapter with at least 32 KiB of compute workgroup memory.
 

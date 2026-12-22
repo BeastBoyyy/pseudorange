@@ -22,11 +22,12 @@
               <span id="file-name">Drop or choose an IQ / IF capture</span>
               <input id="capture" type="file" required />
             </label>
-            <label class="nav-file">RINEX navigation <span>(optional)</span>
+            <label class="nav-file">RINEX navigation <span id="nav-hint">(optional)</span>
               <input id="rinex" type="file" accept=".rnx,.nav,.n,.22n" />
             </label>
           </div>
           <div class="controls">
+            <label>Processing<select id="mode"><option value="continuous">Continuous</option><option value="bursts">Sparse · 1 Hz</option></select></label>
             <label>Format
               <select id="format">
                 <option value="iq-i16">IQ · int16 LE</option>
@@ -40,8 +41,9 @@
             <label>Sample rate (Hz)<input id="rate" type="number" value="4000000" min="1800000" max="50000000" step="any" required /></label>
             <label>IF (Hz)<input id="if-hz" type="number" value="0" step="any" required /></label>
             <label>GPS week<input id="week" type="number" min="0" step="1" required /></label>
-            <label>Surface PRN<input id="prn" type="number" value="12" min="1" max="32" step="1" required /></label>
-            <label>Search backend<select id="backend"><option value="cpu">CPU / WASM</option><option value="gpu">WebGPU</option></select></label>
+            <label id="tow-label" hidden>Start GPS TOW (s)<input id="start-tow" type="number" min="0" max="604799.999999" step="any" placeholder="e.g. 41542.2" disabled /></label>
+            <label id="prn-label">Surface PRN<input id="prn" type="number" value="12" min="1" max="32" step="1" required /></label>
+            <label id="backend-label">Search backend<select id="backend"><option value="cpu">CPU / WASM</option><option value="gpu">WebGPU</option></select></label>
             <button id="start" type="submit">Process capture</button>
             <button id="stop" class="secondary" type="button" disabled>Stop</button>
           </div>
@@ -50,6 +52,20 @@
         <div id="progress-caption">Sample data stays on this device.</div>
       </section>
       <div class="stage-grid">
+        <section class="panel sparse" id="trajectory" hidden>
+          <div class="panel-title"><h2>Sparse trajectory</h2><button type="button" class="secondary" id="csv" disabled>Save CSV</button></div>
+          <canvas id="track-map" width="1040" height="408" aria-label="Positions east and north of the first fix in metres"></canvas>
+          <div class="legend"><span class="cyan">Receiver fixes</span><label class="inline gold"><input id="show-free" type="checkbox" checked /> Before clock correction</label><span>Relative to first fix · metres</span></div>
+        </section>
+        <section class="panel sparse" id="burst-panel" hidden>
+          <div class="panel-title"><h2>Sample budget</h2><span id="coverage">Ready</span></div>
+          <dl id="budget"><div><dt>IQ read</dt><dd id="bytes">—</dd></div><div><dt>File share</dt><dd id="share">—</dd></div>
+          <div><dt>Clock alignment</dt><dd id="anchor">—</dd></div><div><dt>Pattern score</dt><dd id="confidence">—</dd></div></dl>
+          <canvas id="clock-profile" width="600" height="120" aria-label="Pattern score against trial clock shifts"></canvas>
+          <div class="axis"><span>−80 ms</span><span>Clock shift</span><span>+80 ms</span></div>
+          <p>Each fix uses 8 ms of samples. If a navigation preamble is in reach, the receiver reads 80 short windows around it, totalling another 20 ms.</p>
+          <p>Use a continuous recording with matching RINEX and a start time within about two seconds. The clock check can read ahead. A missed match leaves the time estimate unconstrained.</p>
+        </section>
         <section class="panel" aria-labelledby="acq-title">
           <div class="panel-title"><h2 id="acq-title">Acquisition</h2><label class="inline">View
             <select id="surface-mode"><option value="3d">Surface</option><option value="heat">Heat map</option></select>

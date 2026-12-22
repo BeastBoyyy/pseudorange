@@ -4,6 +4,6 @@ title: "Pseudorange"
 type: software
 authors:
   - name: "Pseudorange contributors"
-version: "0.1.0"
+version: "0.2.0"
 license: MIT
 repository-code: "https://github.com/BeastBoyyy/pseudorange"

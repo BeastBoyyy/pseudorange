@@ -1,4 +1,5 @@
 import './style.css';
+import { clearSparse, updateSparse } from './sparse';
 import { drawConstellation, drawMap, drawSky, drawSurface, drawTracking } from './plots';
 import type { Tap } from './plots';
 import type { Fix, ReceiverMessage, Setup } from './protocol';
@@ -33,6 +34,26 @@ interface Channel {
   taps: Tap[];
 }
 
+const mode = element<HTMLSelectElement>('mode');
+const startTow = element<HTMLInputElement>('start-tow');
+function switchMode() {
+  const sparse = mode.value === 'bursts';
+  startTow.disabled = !sparse;
+  startTow.required = rinex.required = sparse;
+  element('nav-hint').textContent = sparse ? '(required)' : '(optional)';
+  element('tow-label').hidden = !sparse;
+  for (const name of ['prn','backend']) {
+    element(name + '-label').hidden = sparse;
+    element<HTMLInputElement>(name).disabled = sparse;
+  }
+  for (const panel of document.querySelectorAll<HTMLElement>('.stage-grid > section')) {
+    if (panel.classList.contains('fix') || panel.querySelector('#sky')) continue;
+    panel.hidden = panel.classList.contains('sparse') !== sparse;
+  }
+  element('progress-caption').textContent = sparse ? '8 ms per second · CPU / WASM · continuous sample clock required' : 'Sample data stays on this device.';
+  reset();
+}
+mode.addEventListener('change',switchMode);
 let worker: Worker | undefined;
 let selectedPrn: number | null = null;
 let power = new Float32Array();
@@ -71,7 +92,7 @@ setupForm.addEventListener('submit', event => {
   const file = capture.files?.[0];
   if (!file) return;
   const setup: Setup = {
-    file, nav: rinex.files?.[0] ?? null, format: element<HTMLSelectElement>('format').value,
+    file, startTow: mode.value === 'bursts' ? startTow.valueAsNumber : undefined, nav: rinex.files?.[0] ?? null, format: element<HTMLSelectElement>('format').value,
     rate: element<HTMLInputElement>('rate').valueAsNumber, ifHz: element<HTMLInputElement>('if-hz').valueAsNumber,
     backend: element<HTMLSelectElement>('backend').value === 'gpu' ? 'gpu' : 'cpu',
     week: week.valueAsNumber, surfacePrn: element<HTMLInputElement>('prn').valueAsNumber,
@@ -90,10 +111,16 @@ channels.addEventListener('click', event => {
   showChannels();
   showTracking();
 });
-reset();
+switchMode();
 
 function receive(message: ReceiverMessage) {
   switch (message.type) {
+    case 'burst':
+      updateSparse(message);
+      progress.value = (message.point.second + 1) / message.windows;
+      element('progress-caption').textContent = 'Window ' + (message.point.second + 1) + ' of ' + message.windows + ' · ' + (message.total / 1e6).toFixed(2) + ' MB file';
+      if (message.point.fix) showFix(message.point.fix);
+      break;
     case 'status':
       report(message.message);
       break;
@@ -133,6 +160,7 @@ function receive(message: ReceiverMessage) {
 }
 
 function reset() {
+  clearSparse();
   channelState.clear();
   selectedPrn = null;
   power = new Float32Array();
@@ -148,6 +176,7 @@ function reset() {
 }
 
 function setBusy(busy: boolean) {
+  mode.disabled = busy;
   startButton.disabled = busy;
   stopButton.disabled = !busy;
 }

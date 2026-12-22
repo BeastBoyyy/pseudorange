@@ -1,5 +1,6 @@
 export interface Setup {
   file: File;
+  startTow?: number;
   nav: File | null;
   format: string;
   rate: number;
@@ -20,7 +21,14 @@ export interface Fix {
   sky: number[];
 }
 
+export interface BurstPoint {
+  second: number;
+  fix: Fix | null;
+  before: number[];
+}
+
 export type ReceiverMessage =
+  | { type: 'burst'; point: BurstPoint; bytes: number; total: number; windows: number; calibration: number[] }
   | { type: 'status'; message: string }
   | { type: 'acquired'; backend: string; elapsedMs: number; peaks: Float64Array; powers: Float32Array; frequencies: Int32Array }
   | { type: 'progress'; bytes: number; total: number; epochs: Float64Array; frames: Float64Array; fix: Fix | null }
